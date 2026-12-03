@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>worklog-relay Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #f6f5f1;
+  --surface: #ffffff;
+  --surface-2: #efede6;
+  --ink: #1b1a17;
+  --muted: #6b6860;
+  --line: #e2dfd6;
+  --accent: #4f46e5;
+  --accent-soft: #e8e6ff;
+  --jira: #2563eb;
+  --git: #ea580c;
+  --chat: #059669;
+  --win: #7c3aed;
+  --code-bg: #17161a;
+  --code-ink: #e9e7f2;
+  --warn-bg: #fff6e0;
+  --warn-ink: #7a5200;
+  --shadow: 0 1px 2px rgba(20,18,10,.05), 0 8px 24px -12px rgba(20,18,10,.12);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111014; --surface: #1a191f; --surface-2: #232129; --ink: #eeedf2; --muted: #9c99a8;
+    --line: #2e2c35; --accent: #8b85ff; --accent-soft: #26244a; --jira: #60a5fa; --git: #fb923c;
+    --chat: #34d399; --win: #a78bfa; --code-bg: #0b0a0e; --code-ink: #e9e7f2;
+    --warn-bg: #2d2412; --warn-ink: #f5c86b; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px -12px rgba(0,0,0,.6);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111014; --surface: #1a191f; --surface-2: #232129; --ink: #eeedf2; --muted: #9c99a8;
+  --line: #2e2c35; --accent: #8b85ff; --accent-soft: #26244a; --jira: #60a5fa; --git: #fb923c;
+  --chat: #34d399; --win: #a78bfa; --code-bg: #0b0a0e; --code-ink: #e9e7f2;
+  --warn-bg: #2d2412; --warn-ink: #f5c86b; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px -12px rgba(0,0,0,.6);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+code, pre, .mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+a { color: var(--accent); }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px; }
+
+/* top bar */
+.bar { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--bg) 82%, transparent); border-bottom: 1px solid var(--line); }
+.bar .wrap { display: flex; align-items: center; gap: 12px; height: 56px; }
+.logo { font-weight: 800; letter-spacing: -.02em; display: flex; align-items: center; gap: 8px; }
+.logo i { width: 22px; height: 22px; border-radius: 7px; display: inline-block;
+  background: conic-gradient(from 200deg, var(--jira), var(--git), var(--chat), var(--win), var(--jira)); }
+nav { margin-left: auto; display: flex; gap: 4px; overflow-x: auto; }
+nav a { color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500; padding: 6px 10px; border-radius: 8px; white-space: nowrap; }
+nav a:hover { background: var(--surface-2); color: var(--ink); }
+.theme { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 8px; width: 34px; height: 34px; cursor: pointer; flex: none; }
+
+/* hero */
+.hero { padding: 64px 0 32px; }
+.eyebrow { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); }
+h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.05; letter-spacing: -.035em; margin: 12px 0 16px; font-weight: 800; }
+h1 span { background: linear-gradient(90deg, var(--jira), var(--chat)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lede { font-size: 18px; color: var(--muted); max-width: 640px; margin: 0; }
+
+/* flow */
+.flow { margin: 40px 0 8px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; position: relative; }
+.node { position: relative; padding: 0 8px; text-align: center; }
+.node::before { content: ""; position: absolute; top: 27px; left: 50%; right: -50%; height: 2px;
+  background: repeating-linear-gradient(90deg, var(--line) 0 6px, transparent 6px 12px); }
+.node:last-child::before { display: none; }
+.dot { position: relative; width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 18px; display: grid; place-items: center;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 22px; }
+.dot svg { width: 24px; height: 24px; }
+.node b { display: block; font-size: 14px; }
+.node small { color: var(--muted); font-size: 13px; line-height: 1.4; display: block; }
+.c-jira { color: var(--jira); } .c-git { color: var(--git); } .c-chat { color: var(--chat); } .c-win { color: var(--win); } .c-acc { color: var(--accent); }
+.pulse .dot::after { content: ""; position: absolute; inset: -6px; border-radius: 22px; border: 2px solid var(--win); opacity: .0; animation: pulse 2.4s infinite; }
+@keyframes pulse { 0% { opacity: .5; transform: scale(.9);} 100% { opacity: 0; transform: scale(1.15);} }
+@media (prefers-reduced-motion: reduce) { .pulse .dot::after { animation: none; } }
+
+/* sections */
+section { padding: 48px 0 8px; scroll-margin-top: 64px; }
+h2 { font-size: 28px; letter-spacing: -.02em; margin: 0 0 6px; }
+.sub { color: var(--muted); margin: 0 0 24px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
+
+/* checklist steps */
+.steps { display: grid; gap: 12px; counter-reset: s; }
+.step { display: grid; grid-template-columns: 40px 1fr; gap: 16px; padding: 20px; }
+.step .num { counter-increment: s; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+  font-weight: 700; background: var(--surface-2); color: var(--muted); cursor: pointer; border: 0; font: inherit; font-weight: 700; transition: .2s; }
+.step .num::before { content: counter(s); }
+.step.done .num { background: var(--chat); color: #fff; }
+.step.done .num::before { content: "✓"; }
+.step.done h3 { text-decoration: line-through; text-decoration-color: var(--muted); color: var(--muted); }
+.step h3 { margin: 6px 0 4px; font-size: 17px; }
+.step p { margin: 0 0 8px; color: var(--muted); font-size: 15px; }
+.tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-left: 6px; vertical-align: 2px; }
+.tag.ok { background: color-mix(in srgb, var(--chat) 16%, transparent); color: var(--chat); }
+.tag.todo { background: color-mix(in srgb, var(--win) 16%, transparent); color: var(--win); }
+.progress { height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 0 0 20px; }
+.progress i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--chat)); transition: width .4s; }
+
+/* code */
+.code { position: relative; background: var(--code-bg); color: var(--code-ink); border-radius: 12px; margin: 8px 0 4px; }
+.code pre { margin: 0; padding: 14px 16px; padding-right: 64px; overflow-x: auto; font-size: 13.5px; line-height: 1.6; }
+.code .lang { position: absolute; top: 8px; right: 10px; display: flex; gap: 6px; align-items: center; }
+.code .lang span { font-size: 11px; color: #8c88a0; text-transform: uppercase; letter-spacing: .06em; }
+.copy { border: 1px solid #34313f; background: #23212b; color: #d6d3e3; border-radius: 6px; font-size: 12px; padding: 3px 8px; cursor: pointer; }
+.copy:hover { background: #2f2c3a; }
+.cm { color: #7d7990; }
+code.i { background: var(--surface-2); padding: 1px 6px; border-radius: 6px; font-size: .88em; }
+
+/* table of files */
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tile { padding: 18px 20px; }
+.tile h4 { margin: 0 0 4px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.tile p { margin: 0; color: var(--muted); font-size: 14px; }
+.tile code { font-size: 13px; }
+
+/* timeline */
+.timeline { padding: 24px; }
+.tl { position: relative; height: 84px; margin: 8px 4px 0; }
+.tl .track { position: absolute; left: 0; right: 0; top: 34px; height: 8px; border-radius: 99px; background: var(--surface-2); }
+.tl .win { position: absolute; left: 6%; width: 66%; top: 34px; height: 8px; border-radius: 99px;
+  background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--win) 55%, transparent) 0 6px, color-mix(in srgb, var(--win) 30%, transparent) 6px 12px); }
+.tl .mk { position: absolute; top: 0; transform: translateX(-50%); text-align: center; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.tl .mk::after { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; margin: 6px auto 0; background: var(--surface); border: 3px solid currentColor; }
+.tl .lbl { position: absolute; top: 56px; transform: translateX(-50%); font-size: 12px; color: var(--muted); text-align: center; white-space: nowrap; }
+
+/* commands */
+.cmds { display: grid; gap: 10px; }
+.cmd { display: grid; grid-template-columns: minmax(0, 320px) 1fr; gap: 16px; padding: 14px 18px; align-items: center; }
+.cmd code { font-size: 13.5px; color: var(--accent); font-weight: 500; word-break: break-word; }
+.cmd p { margin: 0; color: var(--muted); font-size: 14.5px; }
+
+/* chat preview */
+.chatbox { padding: 20px; display: grid; grid-template-columns: 40px 1fr; gap: 12px; }
+.avatar { width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, var(--chat), var(--jira)); color: #fff; display: grid; place-items: center; font-weight: 700; }
+.msg b { font-size: 14px; } .msg time { color: var(--muted); font-size: 12px; margin-left: 6px; }
+.msg pre { margin: 6px 0 0; white-space: pre-wrap; font-size: 13px; color: var(--ink); background: none; line-height: 1.55; }
+
+/* faq */
+details { padding: 0; }
+details + details { margin-top: 10px; }
+summary { list-style: none; cursor: pointer; padding: 16px 20px; font-weight: 600; display: flex; justify-content: space-between; gap: 12px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; color: var(--muted); font-weight: 400; font-size: 20px; line-height: 1; transition: transform .2s; }
+details[open] summary::after { transform: rotate(45deg); }
+details .body { padding: 0 20px 18px; color: var(--muted); font-size: 15px; }
+details .body p { margin: 0 0 8px; }
+
+.note { background: var(--warn-bg); color: var(--warn-ink); border-radius: 12px; padding: 12px 16px; font-size: 14px; margin-top: 12px; }
+footer { color: var(--muted); font-size: 13px; padding: 48px 0 64px; text-align: center; }
+
+@media (max-width: 760px) {
+  .flow { grid-template-columns: 1fr; gap: 14px; text-align: left; }
+  .node { display: grid; grid-template-columns: 56px 1fr; gap: 14px; text-align: left; align-items: center; padding: 0; }
+  .node::before { display: none; }
+  .dot { margin: 0; }
+  .grid2 { grid-template-columns: 1fr; }
+  .cmd { grid-template-columns: 1fr; gap: 4px; }
+  .step { grid-template-columns: 32px 1fr; gap: 12px; padding: 16px; }
+  .step .num { width: 32px; height: 32px; border-radius: 10px; }
+  nav { display: none; }
+  .tl .lbl, .tl .mk { font-size: 11px; }
+}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="wrap">
+    <div class="logo"><i></i> Task Reporting</div>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="#setup">Setup</a>
+      <a href="#daily">Daily use</a>
+      <a href="#commands">Commands</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <button class="theme" id="theme" aria-label="Toggle theme">◐</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">Jira · Git · Google Chat</div>
+    <h1>Commit as usual.<br><span>Report with one command.</span></h1>
+    <p class="lede">Two scripts in <code class="i">~/tools/worklog-relay/</code>. One creates a templated Jira task and its branch. The other collects your new commits, adds them to the task's <b>Work Done</b> section and posts a progress message to Google Chat after a delay you can adjust (30 minutes by default).</p>
+
+    <div class="flow" id="how">
+      <div class="node"><div class="dot c-jira"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div><div><b>task-create</b><small>Jira issue + local branch</small></div></div>
+      <div class="node"><div class="dot c-git"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M12 15.5V21"/></svg></div><div><b>Commit &amp; push</b><small>Your normal workflow</small></div></div>
+      <div class="node"><div class="dot c-acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h10M4 18h7"/></svg></div><div><b>task-report prepare</b><small>Writes Work Done, queues the message</small></div></div>
+      <div class="node pulse"><div class="dot c-win"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></div><div><b>Review window</b><small>Preview or cancel</small></div></div>
+      <div class="node"><div class="dot c-chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg></div><div><b>Sent to Chat</b><small>100% moves the task to Done</small></div></div>
+    </div>
+  </div>
+
+  <section id="setup">
+    <h2>Setup</h2>
+    <p class="sub">You only do this once. Click a step's number to mark it done. Your progress is saved in this browser.</p>
+    <div class="progress"><i id="bar"></i></div>
+
+    <div class="steps">
+      <div class="card step" data-step="jira">
+        <button class="num" aria-label="Toggle step"></button>
+        <div>
+          <h3>Jira credentials <span class="tag ok">verified</span></h3>
+          <p>Add your Atlassian email and API token to <code class="i">.local/jira.json</code>. If you use a scoped token, also add <code class="i">jira_api_base</code>.</p>
+          <div class="code"><div class="lang"><span>json</span><button class="copy">Copy</button></div><pre>{
+  "email": "you@company.com",
+  "jira_token": "YOUR_ATLASSIAN_API_TOKEN"
+}</pre></div>
+        </div>
+      </div>
+
+      <div class="card step" data-step="google">
+        <button class="num" aria-label="Toggle step"></button>
+        <div>
+          <h3>Google OAuth client <span class="tag ok">verified</span></h3>
+          <p>In Google Cloud, enable the <b>Google Chat API</b>, then create an OAuth client of type <b>Desktop app</b>. Download its JSON and save it as <code class="i">.local/google.json</code>. Make sure <code class="i">client_secret</code> holds the secret that starts with <code class="i">GOCSPX-</code>, not your client ID.</p>
+        </div>
+      </div>
+
+      <div class="card step" data-step="auth">
+        <button class="num" aria-label="Toggle step"></button>
+        <div>
+          <h3>Authorize Google once <span class="tag ok">verified</span></h3>
+          <p>Open the printed link in your Windows browser and sign in with the account that posts to the Chat space. Setup is done when the terminal prints <b>Google authorization saved.</b></p>
+          <div class="code"><div class="lang"><span>wsl</span><button class="copy">Copy</button></div><pre>cd ~/tools/worklog-relay
+task-report authorize</pre></div>
+        </div>
+      </div>
+
+      <div class="card step" data-step="config">
+        <button class="num" aria-label="Toggle step"></button>
+        <div>
+          <h3>Project settings <span class="tag ok">filled in</span></h3>
+          <p>Shared settings, such as reporter and timezone, live in <code class="i">defaults.toml</code>. Each project has its own file, <code class="i">projects/my-service.toml</code>, with its repository, category, sprint and Chat space. They're TOML files, so you can leave notes or keep old values with <code class="i">#</code> comments. Edit them whenever your conventions change; the next task you create uses the new values.</p>
+          <div class="grid2" style="margin-top:10px">
+            <div class="tile" style="padding:0"><p><b style="color:var(--ink)">Category</b><br>Backend</p></div>
+            <div class="tile" style="padding:0"><p><b style="color:var(--ink)">Reporter &amp; Assignee</b><br>Jane Doe</p></div>
+            <div class="tile" style="padding:0"><p><b style="color:var(--ink)">Sprint</b><br>Sprint 12 · board 1</p></div>
+            <div class="tile" style="padding:0"><p><b style="color:var(--ink)">Chat space</b><br><code class="i">spaces/XXXXXXXXXXX</code></p></div>
+          </div>
+          <div class="note">When a new sprint starts, change <code class="i">sprint.name</code>. The board ID stays the same.</div>
+        </div>
+      </div>
+
+      <div class="card step" data-step="sched">
+        <button class="num" aria-label="Toggle step"></button>
+        <div>
+          <h3>WSL distribution name <span class="tag ok">filled in</span></h3>
+          <p><code class="i">wsl_distribution</code> in <code class="i">defaults.toml</code> is the name Windows lists in <code class="i">wsl -l</code>, for example <code class="i">Ubuntu-24.04</code>. It's needed only when <code class="i">WSL_DISTRO_NAME</code> isn't set. Upgrading Ubuntu in place doesn't rename the distribution. You don't need to set up a scheduler: each report schedules its own send.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="daily">
+    <h2>Daily use</h2>
+    <p class="sub">Start a task, work on it, report your progress.</p>
+
+    <div class="steps" style="counter-reset:none">
+      <div class="card tile">
+        <h4><span class="c-jira">●</span> 1 · Create the task</h4>
+        <p>Creates the Jira issue from the five-section template, with your category, sprint, reporter and assignee. It also creates a local branch such as <code class="i">feature/PROJ-1234-validate-source-versions</code>. It doesn't switch branches.</p>
+        <div class="code"><div class="lang"><span>wsl</span><button class="copy">Copy</button></div><pre>task-create --type feature --title 'Validate source versions'
+<span class="cm"># --type: feature | fix | chore</span></pre></div>
+      </div>
+
+      <div class="card tile">
+        <h4><span class="c-git">●</span> 2 · Commit in this format, then push</h4>
+        <p>The text after the third bracket becomes the Jira bullet and links to the commit on Bitbucket.</p>
+        <div class="code"><div class="lang"><span>commit subject</span><button class="copy">Copy</button></div><pre>[PROJ-1234][Validate source versions][ADD] Reject missing source versions</pre></div>
+      </div>
+
+      <div class="card tile">
+        <h4><span class="c-acc">●</span> 3 · Prepare the report</h4>
+        <p>Finds new commits on your open, assigned tasks and asks for each task's percentage. It appends linked bullets under <b>Work Done</b>, grouped under <b>yesterday's date</b>, and schedules one Chat message to send after a delay: 30 minutes by default, or whatever <code class="i">delay_minutes</code> is set to in <code class="i">defaults.toml</code> or the project file.</p>
+        <div class="code"><div class="lang"><span>wsl</span><button class="copy">Copy</button></div><pre>task-report prepare
+<span class="cm"># or skip the prompts:</span>
+task-report prepare --progress PROJ-1234=70 --progress PROJ-1200=100
+<span class="cm"># change the wait for this report only (0–1440 minutes):</span>
+task-report prepare --delay 10
+<span class="cm"># use a date other than yesterday:</span>
+task-report prepare --date 01-12-2026</pre></div>
+      </div>
+    </div>
+
+    <div class="card timeline" style="margin-top:12px">
+      <h4 style="margin:0 0 4px">What happens after <code class="i">prepare</code></h4>
+      <p style="margin:0;color:var(--muted);font-size:14px">Before the message is sent, you can still preview or cancel it.</p>
+      <div class="tl">
+        <div class="track"></div><div class="win"></div>
+        <div class="mk c-acc" style="left:6%">prepare</div>
+        <div class="mk c-win" style="left:39%">review window</div>
+        <div class="mk c-chat" style="left:72%">+delay</div>
+        <div class="mk c-jira" style="left:94%">Done</div>
+        <div class="lbl" style="left:6%">Jira updated</div>
+        <div class="lbl" style="left:39%">preview · cancel</div>
+        <div class="lbl" style="left:72%">Chat sent</div>
+        <div class="lbl" style="left:94%">if 100%</div>
+      </div>
+    </div>
+
+    <div class="card tile" style="margin-top:12px">
+      <h4><span class="c-jira">●</span> Work Done in the Jira description</h4>
+      <p>Each report adds its commits under a Jira date chip for the report date, the same layout you use by hand. A second report for the same date adds to that date's list.</p>
+      <div class="code"><div class="lang"><span>jira</span></div><pre>Work Done
+  02-12-2026
+    • Reject missing source versions
+    • Add version lookup cache
+  03-12-2026
+    • Validate pipeline configuration</pre></div>
+    </div>
+
+    <div class="card chatbox" style="margin-top:12px">
+      <div class="avatar">E</div>
+      <div class="msg">
+        <b>Jane Doe</b><time>example message · dated yesterday</time>
+<pre>02-12-2026
+
+task url: https://example.atlassian.net/browse/PROJ-1234
+commits:
+    • https://bitbucket.org/your-team/my-service/commits/9f3c2a1…
+    • https://bitbucket.org/your-team/my-service/commits/4b7e0d8…
+progress: 70%</pre>
+      </div>
+    </div>
+  </section>
+
+  <section id="commands">
+    <h2>Command reference</h2>
+    <p class="sub">Run these in WSL from inside a project repository. The tool picks the project from the folder you're in. Add <code class="i">--project NAME</code> after the command to choose another.</p>
+    <div class="cmds">
+      <div class="card cmd"><code>task-create --type T --title '…'</code><p>Creates the Jira issue and its local branch.</p></div>
+      <div class="card cmd"><code>task-create --resume</code><p>Finishes creating the branch if Git failed after the Jira issue was created.</p></div>
+      <div class="card cmd"><code>task-create --adopt PROJ-1234</code><p>Uses an issue that was created even though Jira's response was unclear. Check the issue in Jira first.</p></div>
+      <div class="card cmd"><code>task-report prepare</code><p>Writes to Work Done and schedules the Chat message. If it fails partway, run it again to resume.</p></div>
+      <div class="card cmd"><code>task-report prepare --date DD-MM-YYYY</code><p>Uses this date instead of yesterday for the Chat message and the Work Done heading.</p></div>
+      <div class="card cmd"><code>task-report prepare --delay MINUTES</code><p>Overrides <code>delay_minutes</code> for one report. Use 0 to send in about a minute.</p></div>
+      <div class="card cmd"><code>task-report prepare --max-commits N</code><p>Reports only the N oldest commits per task, for when the message is too long.</p></div>
+      <div class="card cmd"><code>task-report list</code><p>Shows every report with its status and send time. Unsent overdue reports are marked OVERDUE with their last error.</p></div>
+      <div class="card cmd"><code>task-report preview ID</code><p>Shows the exact Chat message that will be sent.</p></div>
+      <div class="card cmd"><code>task-report undo [ID]</code><p>Reverses the most recent report: cancels it if unsent, removes its Work Done bullets and resets the commits so you can prepare again. Asks for confirmation first.</p></div>
+      <div class="card cmd"><code>task-report cancel ID</code><p>Stops the Chat message. Jira bullets stay, and the commits still count as reported.</p></div>
+      <div class="card cmd"><code>task-report deliver</code><p>Sends due reports now. Each report's Windows task runs this at its send time.</p></div>
+      <div class="card cmd"><code>task-report schedule ID</code><p>Registers the report's Windows task again if <code>prepare</code> couldn't.</p></div>
+      <div class="card cmd"><code>task-report bind PROJ-1234 branch</code><p>Links a task to a branch that was renamed or has an ambiguous name.</p></div>
+      <div class="card cmd"><code>task-report bind PROJ-1234 branch --from COMMIT</code><p>Starts the next report after COMMIT, so commits already on the branch are included.</p></div>
+      <div class="card cmd"><code>task-report authorize</code><p>Signs in to Google again if the refresh token expires.</p></div>
+    </div>
+  </section>
+
+  <section id="faq">
+    <h2>FAQ</h2>
+    <p class="sub">How the parts fit together.</p>
+
+    <details class="card" open>
+      <summary>What is the scheduler for? Does Google Chat schedule the message?</summary>
+      <div class="body">
+        <p>No. Google Chat's API can only send a message immediately. It can't schedule one. The delay before sending (30 minutes by default) happens on your computer instead.</p>
+        <p><code class="i">prepare</code> saves the report locally and registers a one-time Windows scheduled task, <b>worklog-relay report ID</b>, for its send time. Nothing runs before then. At the send time, the task runs <code class="i">task-report deliver</code> in a hidden window. That posts the message to Chat under your name and closes 100% tasks.</p>
+        <p>If your computer is asleep or off at the send time, the task runs as soon as Windows can. If delivery fails, for example because you're offline, the tool retries after 5, 15, 30 and 60 minutes. If it still hasn't sent, <code class="i">list</code> marks the report <b>OVERDUE</b> and shows the last error, and <code class="i">prepare</code> warns you. Run <code class="i">task-report deliver</code> yourself then. If the error says Google authorization expired, run <code class="i">task-report authorize</code> first. Tasks for sent or cancelled reports are deleted the next time you run <code class="i">prepare</code> or <code class="i">cancel</code>.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary>What happens if I cancel a report?</summary>
+      <div class="body"><p>Once a report is scheduled, it counts as sent. Cancelling only stops the Chat message. The Jira bullets stay, and the next report won't include those commits again. Any follow-up is yours to handle.</p></div>
+    </details>
+
+    <details class="card">
+      <summary>I reported 100% and then found more work.</summary>
+      <div class="body"><p>Run <code class="i">prepare</code> again with a lower percentage. Only the task's most recent scheduled update can move it to Done. Both messages are still sent, but Jira stays open.</p></div>
+    </details>
+
+    <details class="card">
+      <summary>Which tasks are included in a report?</summary>
+      <div class="body"><p>Unfinished issues assigned to you that have new pushed commits on their branch. A branch that has never been reported starts from its current tip. Investigations with no commits need to be reported by hand.</p></div>
+    </details>
+
+    <details class="card">
+      <summary>Does it work outside WSL? Can I turn Google Chat off?</summary>
+      <div class="body"><p>Yes. It runs on WSL, native Windows and Debian-based Linux. The <code class="i">scheduler</code> setting chooses how messages are sent at their time. The default, <code class="i">auto</code>, uses Windows Task Scheduler on WSL and Windows, a systemd timer on Linux, or nothing, in which case you run <code class="i">task-report deliver</code> yourself.</p><p>Google Chat is off unless <code class="i">chat_enabled</code> is <code class="i">true</code>; it's on in your settings. With it off, <code class="i">prepare</code> only updates Jira, and a 100% report moves the task to Done straight away.</p></div>
+    </details>
+
+    <details class="card">
+      <summary>How do I use it with another project?</summary>
+      <div class="body"><p>Copy <code class="i">project.example.toml</code> to <code class="i">projects/NAME.toml</code> in <code class="i">~/tools/worklog-relay</code>. Set <code class="i">repo</code> to the repository path, plus that project's Jira key, category, sprint, Bitbucket URL, base branch and Chat space. Running <code class="i">task-report</code> or <code class="i">task-create</code> inside that repository then uses it automatically. Credentials are shared, and each project keeps its own reporting state.</p></div>
+    </details>
+
+    <details class="card">
+      <summary>Where are my secrets stored?</summary>
+      <div class="body"><p>In <code class="i">.local/</code>, which only your WSL user can read. Your settings are in <code class="i">defaults.toml</code> and <code class="i">projects/</code> in <code class="i">~/tools/worklog-relay</code>, outside every project repository. The scripts never commit, push, switch branches or start a Time Doctor timer.</p></div>
+    </details>
+  </section>
+
+  <footer>~/tools/worklog-relay · full details in README.md</footer>
+</main>
+
+<script>
+(function () {
+  var store = {
+    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  };
+  var root = document.documentElement;
+  var saved = store.get('tr-theme');
+  if (saved) root.setAttribute('data-theme', saved);
+  document.getElementById('theme').addEventListener('click', function () {
+    var dark = root.getAttribute('data-theme') ? root.getAttribute('data-theme') === 'dark'
+      : matchMedia('(prefers-color-scheme: dark)').matches;
+    var next = dark ? 'light' : 'dark';
+    root.setAttribute('data-theme', next); store.set('tr-theme', next);
+  });
+
+  var steps = document.querySelectorAll('#setup .step');
+  var defaults = { jira: 1, google: 1, auth: 1, config: 1, sched: 1 };
+  var state = {};
+  try { state = JSON.parse(store.get('tr-steps') || 'null') || defaults; } catch (e) { state = defaults; }
+  function paint() {
+    var n = 0;
+    steps.forEach(function (s) { var on = !!state[s.dataset.step]; s.classList.toggle('done', on); if (on) n++; });
+    document.getElementById('bar').style.width = (n / steps.length * 100) + '%';
+  }
+  steps.forEach(function (s) {
+    s.querySelector('.num').addEventListener('click', function () {
+      state[s.dataset.step] = !state[s.dataset.step]; store.set('tr-steps', JSON.stringify(state)); paint();
+    });
+  });
+  paint();
+
+  document.querySelectorAll('.copy').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var text = b.closest('.code').querySelector('pre').innerText
+        .split('\n').filter(function (l) { return !/^\s*#/.test(l); }).join('\n').trim();
+      var done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1400); };
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () { fallback(text); done(); });
+      else { fallback(text); done(); }
+    });
+  });
+  function fallback(t) {
+    var a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select();
+    try { document.execCommand('copy'); } catch (e) {} a.remove();
+  }
+})();
+</script>
+</body>
+</html>
