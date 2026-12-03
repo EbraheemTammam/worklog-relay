@@ -1,0 +1,8 @@
+# Keep line endings correct whatever the cloner's core.autocrlf is:
+# shell scripts must stay LF to run in Linux/WSL, batch files CRLF for cmd.exe.
+* text=auto
+task-report text eol=lf
+task-create text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.cmd text eol=crlf
