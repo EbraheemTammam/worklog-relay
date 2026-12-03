@@ -211,6 +211,17 @@ footer { color: var(--muted); font-size: 13px; padding: 48px 0 64px; text-align:
     <div class="progress"><i id="bar"></i></div>
 
     <div class="steps">
+      <div class="card step" data-step="install">
+        <button class="num" aria-label="Toggle step"></button>
+        <div>
+          <h3>Run the setup script</h3>
+          <p>It checks Git and Python, creates the private <code class="i">.local/</code> folder and your settings files from the examples, and puts <code class="i">task-report</code> and <code class="i">task-create</code> on your PATH. It never overwrites existing settings, so it's safe to run again.</p>
+          <div class="code"><div class="lang"><span>wsl / linux</span><button class="copy">Copy</button></div><pre>cd ~/tools/worklog-relay
+./install.sh --project my-service</pre></div>
+          <div class="code"><div class="lang"><span>windows powershell</span><button class="copy">Copy</button></div><pre>powershell -ExecutionPolicy Bypass -File install.ps1 -Project my-service</pre></div>
+        </div>
+      </div>
+
       <div class="card step" data-step="jira">
         <button class="num" aria-label="Toggle step"></button>
         <div>

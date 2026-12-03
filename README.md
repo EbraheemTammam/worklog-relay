@@ -69,27 +69,51 @@ Supported platforms: **Linux** (Debian, Ubuntu and others with systemd), **WSL**
 
 ## Installation
 
-Clone the repository anywhere. The commands find their own folder, so the location doesn't matter, but keep it fixed while reports are queued: scheduled deliveries run the tool from that path.
+Clone the repository anywhere, then run the setup script for your platform. The commands find their own folder, so the location doesn't matter, but keep it fixed while reports are queued: scheduled deliveries run the tool from that path.
 
-**Linux / WSL**
+### Linux / WSL
 
 ```sh
 git clone https://github.com/YOU/worklog-relay.git ~/tools/worklog-relay
 cd ~/tools/worklog-relay
-mkdir -p ~/.local/bin
-ln -s "$PWD/task-report" "$PWD/task-create" ~/.local/bin/
+./install.sh --project my-service
 ```
 
-Make sure `~/.local/bin` is on your `PATH`. If you move the folder later, recreate the two links.
+`install.sh`:
 
-**Windows (PowerShell)**
+1. Checks for Git and Python 3.9+, and installs `tomli` on Python 3.9 or 3.10.
+2. Creates `.local/` with mode 700, for credentials and state.
+3. Creates `defaults.toml`, and `projects/NAME.toml` when you pass `--project NAME`, from the example files.
+4. Links `task-report` and `task-create` into `~/.local/bin`, or into the folder given with `--bin DIR`, and tells you if that folder isn't on your `PATH`.
+
+### Windows (PowerShell)
 
 ```powershell
 git clone https://github.com/YOU/worklog-relay.git $HOME\tools\worklog-relay
-python -m pip install tzdata tomli   # tomli only on Python < 3.11
+cd $HOME\tools\worklog-relay
+powershell -ExecutionPolicy Bypass -File install.ps1 -Project my-service
 ```
 
-Add the folder to your `PATH` and run `task-report.cmd` and `task-create.cmd`. They work as `task-report` and `task-create` from any terminal.
+`install.ps1`:
+
+1. Checks for Git and a real Python 3.9+, not the Microsoft Store placeholder.
+2. Installs `tzdata`, plus `tomli` on Python 3.9 or 3.10.
+3. Creates `.local\`, readable only by you.
+4. Creates the settings files the same way as `install.sh`.
+5. Adds the folder to your user `PATH`; pass `-NoPath` to skip this.
+
+Open a new terminal afterwards. `task-report` and `task-create` then run through `task-report.cmd` and `task-create.cmd`.
+
+Both scripts are safe to run again. They never overwrite existing settings files, so you can rerun them with `--project` / `-Project` to add another project. If you move the folder, rerun the script to update the links or `PATH`.
+
+<details>
+<summary>Manual installation</summary>
+
+**Linux / WSL:** `chmod 700` a new `.local/` folder, copy `defaults.example.toml` to `defaults.toml`, and link the commands: `ln -s "$PWD/task-report" "$PWD/task-create" ~/.local/bin/`.
+
+**Windows:** `python -m pip install tzdata tomli` (`tomli` only on Python < 3.11), copy `defaults.example.toml` to `defaults.toml`, and add the folder to your `PATH`.
+
+</details>
 
 ## Configuration
 
@@ -107,9 +131,7 @@ Everything the tool reads or writes lives in its own folder:
 
 ### 1. Shared defaults
 
-```sh
-cp defaults.example.toml defaults.toml
-```
+The setup script creates `defaults.toml` from `defaults.example.toml`. Edit it:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -126,10 +148,7 @@ cp defaults.example.toml defaults.toml
 
 ### 2. A project
 
-```sh
-mkdir -p projects
-cp project.example.toml projects/my-service.toml
-```
+`./install.sh --project my-service` (or `install.ps1 -Project my-service`) creates `projects/my-service.toml` from `project.example.toml`. You can also copy it by hand.
 
 The file name (`my-service`) is the project name used by `--project`.
 
@@ -416,7 +435,7 @@ One install serves any number of repositories. Add a `projects/NAME.toml` for ea
 bash tests/workflow.sh
 ```
 
-The tests run offline. They use fake Jira and Chat services, real temporary Git repositories, and a stubbed scheduler. A separate test class checks the commands each scheduler backend builds. Add a test for every behavior change.
+The tests run offline. They use fake Jira and Chat services, real temporary Git repositories, and a stubbed scheduler. A separate test class checks the commands each scheduler backend builds, and another runs `install.sh` in a temporary folder. Add a test for every behavior change.
 
 | File | Role |
 |---|---|
@@ -424,6 +443,7 @@ The tests run offline. They use fake Jira and Chat services, real temporary Git 
 | `lib/integrations.py` | Jira REST client, Google OAuth and Chat delivery. |
 | `lib/scheduler.py` | One-time wake-ups for WSL, Windows and systemd. |
 | `task-report`, `task-create`, `*.cmd` | Thin launchers for POSIX shells and Windows. |
+| `install.sh`, `install.ps1` | Setup scripts for Linux/WSL and Windows. |
 | `guide.html` | An illustrated setup and usage guide. |
 
 ## Roadmap
