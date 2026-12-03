@@ -1,0 +1,26 @@
+# Settings shared by every project. Copy to defaults.toml.
+# A project file (projects/NAME.toml) can override any of these.
+
+jira_site = "https://example.atlassian.net"
+timezone = "UTC"                   # IANA name, e.g. "Europe/Berlin"; the report date is "yesterday" here
+done_status = "Done"               # Jira status a 100% report moves the task to
+
+# Google Chat delivery. Off by default: prepare then only updates Jira,
+# and a 100% report moves the task to Done straight away.
+chat_enabled = false
+delay_minutes = 30                 # wait before the Chat message is sent (0-1440)
+
+# How a queued message is sent at its time: auto, wsl, windows, systemd or none.
+scheduler = "auto"
+# Windows' name for the WSL distribution (wsl.exe -l); used only when
+# WSL_DISTRO_NAME is missing. It keeps the original version after an upgrade.
+# wsl_distribution = "Ubuntu-24.04"
+
+[reporter]                         # Reporter and Assignee of created tasks
+name = "Jane Doe"
+# accountId = ""                   # set for an exact match
+
+[issue_types]                      # task-create --type -> Jira issue type
+feature = "Task"
+fix = "Task"
+chore = "Task"

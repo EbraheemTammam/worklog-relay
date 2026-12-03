@@ -1,0 +1,20 @@
+# One project. Copy to projects/NAME.toml; commands run inside `repo` use it.
+
+repo = "/home/YOU/code/my-service"
+project = "PROJ"                   # Jira project key
+bitbucket_repo = "https://bitbucket.org/your-team/my-service"
+base_branch = "main"
+remote = "origin"
+chat_space = "spaces/REPLACE_ME"   # needed only when chat_enabled = true
+
+[category]                         # category custom field of created tasks
+name = "Backend"                   # option to select
+field_name = "Category"            # field name in Jira, used to look up its ID
+# field = "customfield_10000"      # or the field ID directly
+# value = { id = "10001" }         # raw JSON value for non-select fields
+
+[sprint]                           # update name every sprint
+name = "Sprint 12"
+# boardId = 1                      # board to look the name up on
+# id = 100                         # or a fixed sprint ID
+# field = "customfield_10020"      # Sprint field ID; looked up by name "Sprint" when missing
