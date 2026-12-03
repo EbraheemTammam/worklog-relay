@@ -697,5 +697,38 @@ class Scheduler(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
 
 
+class Install(unittest.TestCase):
+    def test_install_script(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            tool, bin_dir = Path(tmp) / "tool", Path(tmp) / "bin"
+            tool.mkdir()
+            for name in ("install.sh", "task-report", "task-create", "defaults.example.toml", "project.example.toml"):
+                (tool / name).write_bytes((root / name).read_bytes())
+            env = {**os.environ, "PATH": os.environ["PATH"], "HOME": tmp}
+
+            def install(*args):
+                return subprocess.run(
+                    ["bash", str(tool / "install.sh"), "--bin", str(bin_dir), *args],
+                    capture_output=True, text=True, env=env,
+                )
+
+            first = install("--project", "demo")
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(os.readlink(bin_dir / "task-report"), str(tool / "task-report"))
+            self.assertTrue(os.access(tool / "task-create", os.X_OK))
+            self.assertEqual((tool / ".local").stat().st_mode & 0o777, 0o700)
+            self.assertTrue((tool / "projects/demo.toml").exists())
+            (tool / "defaults.toml").write_text("# edited\n")
+            again = install("--project", "demo")
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertEqual((tool / "defaults.toml").read_text(), "# edited\n")
+            self.assertIn("left unchanged", again.stdout)
+            self.assertNotEqual(install("--project", "../bad").returncode, 0)
+            (bin_dir / "task-create").unlink()
+            (bin_dir / "task-create").write_text("someone else's file")
+            self.assertNotEqual(install().returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
