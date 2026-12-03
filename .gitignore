@@ -1,0 +1,15 @@
+# Credentials, OAuth token and state
+.local/
+
+# Personal settings (commit only the *.example.toml templates)
+defaults.toml
+defaults.json
+projects/*.toml
+projects/*.json
+
+# Private notes and internal design documents
+CLAUDE.md
+docs/
+
+__pycache__/
+*:Zone.Identifier
