@@ -1,0 +1,440 @@
+# worklog-relay
+
+Turn the commits you push into progress reports in your issue tracker and your team chat, without writing a status update by hand.
+
+`worklog-relay` is a small command-line tool with two commands:
+
+- **`task-create`** creates an issue from a template with your team's fields (type, category, sprint, reporter, assignee) and a local Git branch for it.
+- **`task-report`** finds the new pushed commits on your open issues and asks how far along each one is. It appends the commits to each issue's **Work Done** section, then posts one summary message to a Google Chat space after a delay you choose. A report at 100% moves the issue to Done once the message has been sent.
+
+It works well when an AI agent or a strict commit convention writes your commits, because every commit already says which issue it belongs to.
+
+> **Supported today:** Jira Cloud (issues), Bitbucket Cloud (commit links), Google Chat (messages, optional).
+> **Planned:** other trackers such as ClickUp, plus GitHub and GitLab commit links. See [Roadmap](#roadmap).
+
+The tool never stages, commits, pushes, switches branches or starts a time tracker. It only reads your Git history and writes to the tracker and chat you configure.
+
+---
+
+## Contents
+
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Commit message convention](#commit-message-convention)
+- [Creating a task](#creating-a-task)
+- [Reporting progress](#reporting-progress)
+- [Command reference](#command-reference)
+- [What gets written](#what-gets-written)
+- [Scheduling and delivery](#scheduling-and-delivery)
+- [Cancel and undo](#cancel-and-undo)
+- [Multiple projects](#multiple-projects)
+- [Troubleshooting](#troubleshooting)
+- [Security](#security)
+- [Development](#development)
+- [Roadmap](#roadmap)
+
+---
+
+## How it works
+
+```
+task-create ──► Jira issue (from template) + local branch  feature/PROJ-123-short-title
+                         │
+        you or your agent commit:  [PROJ-123][Short title][ADD] Validate input
+                         │  git push
+task-report prepare ──► finds new pushed commits per open, assigned issue
+                         │  asks: "PROJ-123 progress 0–100?"
+                         ├─► Jira: appends commit bullets under Work Done, dated
+                         └─► queues a Chat message, sent after delay_minutes
+                                        │
+                     one-time scheduled task ──► task-report deliver
+                                        ├─► posts the message to Google Chat
+                                        └─► at 100%: moves the issue to Done
+```
+
+Each issue has a **reporting boundary**, the last commit already reported. `prepare` reports only commits after it, then moves the boundary forward. A commit is never reported twice.
+
+## Requirements
+
+- **Git**, with fetch access to your remote from the same environment the tool runs in.
+- **Python 3.9 or newer.** There are no third-party dependencies, except:
+  - `tomli` on Python 3.9 and 3.10, to read TOML settings (`python3 -m pip install tomli`).
+  - `tzdata` on native Windows, for time zones (`python -m pip install tzdata`).
+- **A Jira Cloud account** with an API token.
+- **Optional:** a Google Workspace account and a Google Cloud project, if you want Chat messages.
+
+Supported platforms: **Linux** (Debian, Ubuntu and others with systemd), **WSL** on Windows, and **native Windows**.
+
+## Installation
+
+Clone the repository anywhere. The commands find their own folder, so the location doesn't matter, but keep it fixed while reports are queued: scheduled deliveries run the tool from that path.
+
+**Linux / WSL**
+
+```sh
+git clone https://github.com/YOU/worklog-relay.git ~/tools/worklog-relay
+cd ~/tools/worklog-relay
+mkdir -p ~/.local/bin
+ln -s "$PWD/task-report" "$PWD/task-create" ~/.local/bin/
+```
+
+Make sure `~/.local/bin` is on your `PATH`. If you move the folder later, recreate the two links.
+
+**Windows (PowerShell)**
+
+```powershell
+git clone https://github.com/YOU/worklog-relay.git $HOME\tools\worklog-relay
+python -m pip install tzdata tomli   # tomli only on Python < 3.11
+```
+
+Add the folder to your `PATH` and run `task-report.cmd` and `task-create.cmd`. They work as `task-report` and `task-create` from any terminal.
+
+## Configuration
+
+Everything the tool reads or writes lives in its own folder:
+
+| Path | Contents | Committed? |
+|---|---|---|
+| `defaults.toml` | Settings shared by every project. | No, personal |
+| `projects/NAME.toml` | One file per repository. Overrides any default. | No, personal |
+| `defaults.example.toml`, `project.example.toml` | Commented templates for the two files above. | Yes |
+| `templates/issue.json` | Description template for new issues, in Atlassian Document Format. | Yes |
+| `.local/` | Credentials, OAuth token, per-project state and the lock file. Created with mode 700. | No, secret |
+
+`.gitignore` already excludes the personal and secret files.
+
+### 1. Shared defaults
+
+```sh
+cp defaults.example.toml defaults.toml
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `jira_site` | (required) | Your site, for example `https://example.atlassian.net`. |
+| `timezone` | `UTC` | An IANA time zone name, such as `Europe/Berlin`. The report date is "yesterday" in this zone. |
+| `done_status` | (required) | The status a 100% report moves the issue to, for example `Done`. |
+| `chat_enabled` | `false` | Send a Google Chat message for each report. |
+| `delay_minutes` | `30` | How long to wait before sending, from 0 to 1440. Gives you time to preview, cancel or undo. |
+| `scheduler` | `auto` | How the delayed send is triggered: `auto`, `wsl`, `windows`, `systemd` or `none`. See [Scheduling](#scheduling-and-delivery). |
+| `wsl_distribution` | (none) | Windows' name for your WSL distribution, as shown by `wsl.exe -l`. Used only when `WSL_DISTRO_NAME` isn't set. |
+| `[reporter] name` | (required for `task-create`) | The display name set as Reporter and Assignee of new issues. |
+| `[reporter] accountId` | (none) | The Atlassian account ID. Set it to skip the lookup by name and avoid ambiguous matches. |
+| `[issue_types]` | (required for `task-create`) | Maps `task-create --type` values to Jira issue types, for example `feature = "Story"`, `fix = "Bug"`. |
+
+### 2. A project
+
+```sh
+mkdir -p projects
+cp project.example.toml projects/my-service.toml
+```
+
+The file name (`my-service`) is the project name used by `--project`.
+
+| Key | Meaning |
+|---|---|
+| `repo` | Absolute path of the local Git repository. `~` is expanded. |
+| `project` | Jira project key, for example `PROJ`. |
+| `bitbucket_repo` | Web URL of the repository, for example `https://bitbucket.org/team/my-service`. Commit links are `<bitbucket_repo>/commits/<sha>`. |
+| `base_branch` | Branch new task branches start from, for example `main`. It must exist locally. |
+| `remote` | Remote that pushed commits must be reachable from, for example `origin`. |
+| `chat_space` | Google Chat space, `spaces/XXXXXXXXXXX`. Needed only when `chat_enabled = true`. |
+| `[category] name` | Value of your category custom field on new issues. |
+| `[category] field_name` | Name of the category field in Jira, used to look up its ID. Default `Category`. |
+| `[category] field` | Field ID, for example `customfield_12345`, instead of the name lookup. |
+| `[category] value` | Raw JSON value for the field when it isn't a single select, for example `value = { id = "10001" }`. |
+| `[sprint] name` | Sprint for new issues. Update it each sprint. |
+| `[sprint] boardId` | Board to find the sprint name on (active and future sprints). |
+| `[sprint] id` | A fixed numeric sprint ID, instead of the name lookup. |
+| `[sprint] field` | Sprint field ID. Found by the name "Sprint" when missing. |
+
+Any default can be overridden in a project file. Tables such as `[sprint]` merge one level deep with the defaults. Settings are TOML, so you can comment out an old value with `#` and keep it for later. Older `defaults.json` and `projects/*.json` files, including `//` and `/* */` comments, are still read when no `.toml` file of the same name exists.
+
+To find custom field IDs, open `https://YOUR-SITE.atlassian.net/rest/api/3/field` while signed in and search for the field name. A board's ID is in its URL (`.../boards/145`).
+
+### 3. Jira credentials
+
+Create an API token at <https://id.atlassian.com/manage-profile/security/api-tokens>, then create `.local/jira.json`:
+
+```json
+{
+  "email": "you@example.com",
+  "jira_token": "YOUR_API_TOKEN"
+}
+```
+
+For a **scoped** token, also add `"jira_api_base": "https://api.atlassian.com/ex/jira/YOUR_CLOUD_ID"`.
+
+The account needs permission to search, create, edit, assign and transition issues, set Reporter, and edit the category and sprint fields.
+
+### 4. Google Chat (optional)
+
+Skip this section if you keep `chat_enabled = false`. In that case `prepare` only updates Jira, and a 100% report moves the issue to Done straight away.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create or pick a project.
+2. Enable the **Google Chat API**.
+3. Under **Google Chat API → Configuration**, give the Chat app a name and avatar. If an endpoint is required, any HTTPS URL works, such as `https://example.com`, because no interactive features are used. The app name appears next to your name on every message. Google shows it for user-authenticated API messages and it can't be hidden, so choose something like "Worklog".
+4. Configure the **OAuth consent screen** and add the scope `https://www.googleapis.com/auth/chat.messages.create`.
+   - An **Internal** app, in a Workspace organization, keeps its authorization.
+   - An **External** app in **Testing** mode expires its authorization after 7 days, so you would run `task-report authorize` weekly. Publish the app to avoid that.
+5. Create an **OAuth client ID** of type **Desktop app** and download its JSON. Save it as `.local/google.json`. Check that `client_secret` holds the secret, which starts with `GOCSPX-`, and not the client ID.
+6. Run:
+
+   ```sh
+   chmod 600 .local/*.json
+   task-report authorize
+   ```
+
+   A browser opens for Google sign-in. Sign in as the person the messages should come from. The refresh token is saved to `.local/oauth.json`.
+7. Find the space ID: open the space in Chat in a browser. The URL ends in `/space/XXXXXXXXXXX` (or `/room/…`), and the space is `spaces/XXXXXXXXXXX`. Put it in `chat_space` and set `chat_enabled = true`.
+
+### 5. The issue template
+
+`task-create` copies `templates/issue.json` into each new issue's description. It is an [Atlassian Document Format](https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/) document with level-2 headings **Problem**, **Requirements**, **Acceptance Criteria**, **Work Done** and **Verification**. Edit it freely, but keep a **Work Done** heading, or a bold `Work Done:` paragraph, because `prepare` writes there.
+
+## Commit message convention
+
+Every commit on a task branch must have this subject:
+
+```
+[ISSUE-KEY][Task title][ACTION] Description
+```
+
+For example:
+
+```
+[PROJ-123][Validate source versions][ADD] Reject missing source versions
+[PROJ-123][Validate source versions][FIX] Handle empty version strings
+```
+
+- Only commits whose **first** bracket is the issue key are reported.
+- `ACTION` is free text. `ADD`, `UPDATE`, `FIX` and `REMOVE` are typical.
+- The **description**, the text after the brackets, becomes the bullet in Jira.
+- A commit in the range that doesn't match the pattern **stops** `prepare` with its hash, so nothing is reported wrongly. Reword it with `git rebase` or move the boundary past it with `bind --from`.
+- Merge commits are ignored.
+- Commits must be **pushed**, meaning reachable from a remote-tracking branch of `remote`. `prepare` runs `git fetch --prune` first.
+
+## Creating a task
+
+```sh
+cd ~/code/my-service
+task-create --type feature --title 'Validate source versions'
+```
+
+This:
+
+1. Creates a Jira issue in the project, of the issue type mapped from `--type`, with the template description, your category and sprint, and you as Reporter and Assignee.
+2. Creates the local branch `feature/PROJ-123-validate-source-versions` from `base_branch`. Your current checkout isn't changed.
+3. Prints the issue URL and branch name.
+
+Switch to the branch when you're ready: `git switch feature/PROJ-123-validate-source-versions`.
+
+**Recovery.** The attempt is recorded before Jira is called, so a failure can be resumed safely:
+
+| Situation | Command |
+|---|---|
+| Jira created the issue but creating the branch failed | `task-create --resume` |
+| The Jira response was lost (timeout). You check in Jira and the issue exists | `task-create --adopt PROJ-123` |
+| You check in Jira and no issue was created | `task-create --clear-attempt` |
+
+## Reporting progress
+
+```sh
+cd ~/code/my-service
+task-report prepare
+```
+
+`prepare`:
+
+1. Fetches the remote and lists your **open issues assigned to you** in the project.
+2. For each issue, finds its branch: the one bound to it, or else the single local branch whose name contains the key.
+3. Collects pushed commits after the issue's boundary.
+4. Asks for a progress percentage per issue. Press Enter to skip an issue.
+5. Writes the commit bullets into each issue's Work Done, then queues the Chat message and registers its send time.
+
+Typical runs:
+
+```sh
+task-report prepare                                     # interactive
+task-report prepare --progress PROJ-123=70              # only this issue, no prompts
+task-report prepare --progress PROJ-123=100 --progress PROJ-140=40
+task-report prepare --delay 5                           # send in 5 minutes instead of delay_minutes
+task-report prepare --date 01-12-2026                   # date the report other than yesterday
+task-report prepare --max-commits 20                    # report only the oldest 20 commits per issue
+```
+
+**The first report on a branch.** When an issue has no binding yet, its boundary is the last commit already linked in its Work Done section. If there is none, the boundary is the current branch tip: `prepare` prints `baseline recorded; waiting for a task commit`, and only later commits are reported. To report commits that already exist, set the boundary yourself:
+
+```sh
+task-report bind PROJ-123 feature/PROJ-123-validate-source-versions --from abc1234
+```
+
+The next report starts **after** `abc1234`. Use `bind` without `--from` for a renamed branch, or when more than one branch matches the key.
+
+**Progress only.** You can report a new percentage without new commits. An issue with no new commits and an unchanged percentage is skipped.
+
+**Big reports.** A Chat message is limited to 32,000 bytes. Select fewer issues or use `--max-commits`. 100% is refused for a partial batch: report the rest first.
+
+## Command reference
+
+`--project NAME` works with every command and goes **after** the subcommand (`task-report list --project my-service`). Without it, the project is the one whose `repo` contains the current directory.
+
+### `task-create`
+
+| Option | Meaning |
+|---|---|
+| `--type TYPE` | A key of `[issue_types]`, made of lowercase letters, digits and hyphens. It is also the branch prefix. |
+| `--title TEXT` | Issue summary. A slug of it, up to 70 characters, is used in the branch name. |
+| `--resume` | Finish a pending attempt whose issue key is known. |
+| `--adopt KEY` | Attach a pending attempt to an existing issue. The summary and project must match. |
+| `--clear-attempt` | Forget a pending attempt that created nothing. |
+
+### `task-report`
+
+| Command | Meaning |
+|---|---|
+| `prepare [--progress KEY=P ...] [--date DD-MM-YYYY] [--delay MIN] [--max-commits N]` | Build a report, write Jira, and queue or perform delivery. |
+| `list` | Show reports: `ID  status  send-time  space`. Outside a project repository it lists every project. `OVERDUE` marks a report that should have been sent, with its last error. |
+| `preview ID` | Print the message text of a report. |
+| `cancel ID` | Stop an unsent report (`writing`, `queued` or `sending`). Jira bullets and boundaries stay as they are. |
+| `undo [ID] [--yes]` | Reverse the most recent report, or `ID`, so it can be prepared again. See [Cancel and undo](#cancel-and-undo). |
+| `schedule ID` | Register the send time again, after a scheduler failure. |
+| `deliver` | Send every due report in **all** projects. The scheduler runs this command, and you can run it by hand. |
+| `bind KEY BRANCH [--from COMMIT]` | Tie an issue to a branch and optionally set its reporting boundary. |
+| `authorize` | Run Google sign-in and save the refresh token. |
+
+**Report status:** `writing` → `queued` → `sending` → `closing` → `sent`. With Chat off, the final status is `done`. Reports can also end as `cancelled` or `undone`.
+
+## What gets written
+
+### Jira: Work Done
+
+`prepare` finds the Work Done section, either a level-2 **Work Done** heading or a bold `Work Done:` paragraph. The section ends at the next heading of level 1 or 2, or at the end of the description. Bullets are grouped by day under a Jira **date** element:
+
+```
+Work Done:
+  📅 Dec 2, 2026
+    • Reject missing source versions  a1b2c3d
+    • Handle empty version strings  e4f5a6b
+```
+
+- Each bullet is the commit description followed by the 7-character short hash, code-styled and linked to the commit.
+- The date is **yesterday** in your `timezone` unless you pass `--date`.
+- Bullets for a date that is already present join its list. A new date goes at the end of the section.
+- Level-3 headings like `02-12-2026` are also recognized as dates, so older hand-written sections keep working.
+- A commit already linked anywhere in Work Done is never added again.
+
+The tool reads the description, edits it, and writes the whole description back. Jira has no compare-and-swap, so **don't edit the same issue while `prepare` runs**. The tool assumes you are the only one editing your issues' Work Done sections.
+
+### Google Chat message
+
+```
+02-12-2026
+
+task url: https://example.atlassian.net/browse/PROJ-123
+commits:
+- https://bitbucket.org/team/my-service/commits/a1b2c3d4e5...
+- https://bitbucket.org/team/my-service/commits/e4f5a6b7c8...
+progress: 70%
+
+task url: https://example.atlassian.net/browse/PROJ-140
+commits:
+- https://bitbucket.org/team/my-service/commits/0f9e8d7c6b...
+progress: 40%
+```
+
+The message is sent with Chat's own markup syntax, so line breaks are kept. Each send uses the report ID as the request ID, so a retry never posts twice.
+
+## Scheduling and delivery
+
+`prepare` doesn't keep a process running. It registers a **one-time** wake-up for the send time, which runs `task-report deliver`.
+
+| `scheduler` | Mechanism |
+|---|---|
+| `auto` | `windows` on native Windows, `wsl` inside WSL, `systemd` on Linux with a user systemd instance, otherwise `none`. |
+| `wsl` | A Windows Task Scheduler task runs `conhost.exe --headless wsl.exe --distribution D --user U --exec …/task-report deliver`, so no window flashes. The distribution is `WSL_DISTRO_NAME`, or `wsl_distribution` when that isn't set. |
+| `windows` | A Task Scheduler task runs `pythonw.exe lib\tasks.py deliver`, which opens no window. |
+| `systemd` | User units `~/.config/systemd/user/task-report-ID.{service,timer}` with `OnCalendar=` (UTC) and `Persistent=true`. Run `loginctl enable-linger $USER` so sends happen while you're logged out. |
+| `none` | Nothing is registered. Run `task-report deliver` yourself after the send time, or from cron. |
+
+Behavior:
+
+- **Missed times.** If the computer is asleep or off at the send time, the task runs as soon as it can: `StartWhenAvailable` on Windows, `Persistent` on systemd. The computer is not woken.
+- **Retries.** A failed delivery records the error and registers its own retries after 5, 15, 30 and 60 minutes. Exit codes can't be used for this: under `conhost --headless` they are always 0. After the last retry, `list` shows `OVERDUE` and `prepare` warns you.
+- **Closing to Done.** At 100%, the issue moves to `done_status` after the message is sent, and only if it is still open and assigned to you, and this is still the latest report for it. A delayed 100% report can't close an issue you have since reported at 80%.
+- **Cleanup.** Wake-ups of finished, cancelled or undone reports are deleted on the next `prepare`, `cancel` or `undo`.
+- **Windows task names** look like `worklog-relay report <id>` and `... retry N`.
+- **Counts as reported.** Once a report is queued, its commits and percentage count as reported. Cancelling doesn't bring them back; use `undo` for that.
+
+## Cancel and undo
+
+| | `cancel ID` | `undo [ID]` |
+|---|---|---|
+| Stops an unsent message | Yes | Yes |
+| Removes the report's bullets from Jira | No | Yes. A date line goes only if all its bullets were removed |
+| Restores the boundary, percentage and latest-report pointer | No | Yes |
+| Works on a sent report | No | Yes. The Chat message stays: delete it in Chat. An issue moved to Done stays Done: reopen it in Jira |
+| Asks for confirmation | No | Yes. `--yes` skips it |
+
+`undo` takes the most recent report that isn't already undone, including cancelled ones. It refuses when a later report exists for the same issue, so undo newer reports first. After `undo`, run `prepare` again.
+
+## Multiple projects
+
+One install serves any number of repositories. Add a `projects/NAME.toml` for each. The project is chosen by matching `git rev-parse --show-toplevel` against each project's `repo`, so commands work from any subfolder. State is kept per project in `.local/state-NAME.json`. Credentials and the Google token are shared.
+
+## Troubleshooting
+
+| Message or symptom | Fix |
+|---|---|
+| `Unknown project` or no project detected | Run from inside the repository, or pass `--project NAME` after the subcommand. Check that `repo` is the repository's top-level path. |
+| `reconcile malformed commit <sha>` | A commit subject doesn't follow the convention. Reword it, or `bind --from` past it. |
+| `push commit <sha> before reporting` | Push the branch to `remote`. |
+| `multiple branches: …` / `branch … is missing` | `task-report bind KEY BRANCH`. |
+| `saved boundary is outside branch history` | The branch was rebased or reset. Use `bind KEY BRANCH --from COMMIT` to set a new boundary. |
+| `Google authorization expired or was revoked` | `task-report authorize`. With an External app in Testing mode this happens every 7 days. |
+| The message arrives as one long line | You're on an old version. Messages now use Chat markup syntax. |
+| `Expected one reporter account, found N` | Set `[reporter] accountId`. |
+| `Expected one Category, found 0` | Set `[category] field_name` to your field's exact name, or `[category] field` to its ID. |
+| `Expected one active or future sprint, found 0` | `[sprint] name` doesn't match a sprint on `boardId`. Update it, or set `[sprint] id`. |
+| A report is `OVERDUE` | Read its error in `list`, fix the cause, then run `task-report deliver`. |
+| `Unknown timezone` on Windows | `python -m pip install tzdata`. |
+| TOML error on Python 3.9 or 3.10 | `python3 -m pip install tomli`. |
+
+## Security
+
+- Credentials, the OAuth refresh token and state live in `.local/`, created with mode 700. Keep the JSON files at mode 600.
+- `.gitignore` excludes `.local/`, `defaults.toml` and `projects/*.toml`. Never commit them.
+- The only Google scope requested is `chat.messages.create`. The tool can post messages as you, but can't read them.
+- The Google sign-in uses the desktop loopback flow with PKCE and a random state value.
+- One global lock file prevents two runs, such as a scheduled `deliver` and your `prepare`, from changing state at the same time. The lock is released while `prepare` waits for your input.
+
+## Development
+
+```sh
+bash tests/workflow.sh
+```
+
+The tests run offline. They use fake Jira and Chat services, real temporary Git repositories, and a stubbed scheduler. A separate test class checks the commands each scheduler backend builds. Add a test for every behavior change.
+
+| File | Role |
+|---|---|
+| `lib/tasks.py` | Commands, state, Git and the Work Done document editing. |
+| `lib/integrations.py` | Jira REST client, Google OAuth and Chat delivery. |
+| `lib/scheduler.py` | One-time wake-ups for WSL, Windows and systemd. |
+| `task-report`, `task-create`, `*.cmd` | Thin launchers for POSIX shells and Windows. |
+| `guide.html` | An illustrated setup and usage guide. |
+
+## Roadmap
+
+- **Tracker providers:** a provider interface with Jira as the first implementation, then ClickUp and others.
+- **Code hosts:** commit links for GitHub (`/commit/<sha>`) and GitLab, in addition to Bitbucket.
+- **Chat providers:** Slack and Microsoft Teams, in addition to Google Chat.
+- **Commit convention:** a configurable subject pattern.
+
+Contributions are welcome. Please open an issue to discuss larger changes first.
+
+## License
+
+Add a `LICENSE` file before publishing. MIT is a common choice for small tools.
