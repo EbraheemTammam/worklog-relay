@@ -20,13 +20,15 @@ class FakeJira:
         self.site = site
         self.issues = {}
         self.transitions = []
+        self.reporter = "me"
+        self.reporter_on_screen = True
 
     def creation_fields(self, config, kind, title, template):
         return {
             "summary": title,
             "description": template,
             "assignee": {"accountId": "me"},
-            "reporter": {"accountId": "me"},
+            "reporter": {"accountId": self.reporter},
         }
 
     def api(self, path, body=None, method=None):
@@ -45,6 +47,11 @@ class FakeJira:
                 ]
             }
         if path.endswith("/issue") and body:
+            if "reporter" in body["fields"] and not self.reporter_on_screen:
+                raise RuntimeError(
+                    'POST example.atlassian.net: HTTP 400: {"errorMessages":[],"errors":{"reporter":'
+                    '"Field \'reporter\' cannot be set. It is not on the appropriate screen, or unknown."}}'
+                )
             self.issues["1"] = {
                 "key": "PROJ-1",
                 "id": "1",
@@ -158,6 +165,22 @@ class Workflow(unittest.TestCase):
         self.assertEqual(
             self.app.s["branches"]["PROJ-1"]["sha"], self.git("rev-parse", "main")
         )
+
+    def test_reporter_not_on_create_screen(self):
+        self.jira.reporter_on_screen = False
+        self.create()
+        fields = self.jira.issues["1"]["fields"]
+        self.assertNotIn("reporter", fields)  # Jira makes the token's account the Reporter
+        self.assertEqual(fields["assignee"], {"accountId": "me"})
+        self.assertNotIn("creation", self.app.s)
+
+    def test_reporter_not_on_create_screen_other_account(self):
+        self.jira.reporter_on_screen = False
+        self.jira.reporter = "someone-else"
+        with self.assertRaisesRegex(ValueError, "doesn't allow setting Reporter"):
+            self.create()
+        self.assertEqual(self.jira.issues, {})
+        self.assertNotIn("creation", self.app.s)
 
     def test_creation_defaults(self):
         client = integrations.Jira(

@@ -416,6 +416,7 @@ One install serves any number of repositories. Add a `projects/NAME.toml` for ea
 | `Google authorization expired or was revoked` | `task-report authorize`. With an External app in Testing mode this happens every 7 days. |
 | The message arrives as one long line | You're on an old version. Messages now use Chat markup syntax. |
 | `Expected one reporter account, found N` | Set `[reporter] accountId`. |
+| `Jira project … doesn't allow setting Reporter` | The project's create screen has no Reporter field. When the configured Reporter is the account in `.local/jira.json`, `task-create` leaves the field out and Jira sets it to you. For anyone else, use that person's API token, or ask a Jira admin to add Reporter to the create screen. |
 | `Expected one Category, found 0` | Set `[category] field_name` to your field's exact name, or `[category] field` to its ID. |
 | `Expected one active or future sprint, found 0` | `[sprint] name` doesn't match a sprint on `boardId`. Update it, or set `[sprint] id`. |
 | A report is `OVERDUE` | Read its error in `list`, fix the cause, then run `task-report deliver`. |

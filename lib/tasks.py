@@ -509,9 +509,10 @@ class App:
             }
             self.save()
             try:
-                created = self.jira.api("/rest/api/3/issue", {"fields": fields})
-            except RuntimeError as e:
-                if re.search(r"HTTP (400|401|403|404|422):", str(e)):
+                created = self.submit_issue(fields)
+            except (RuntimeError, ValueError) as e:
+                # A definite rejection created nothing, so the attempt can be forgotten.
+                if isinstance(e, ValueError) or re.search(r"HTTP (400|401|403|404|422):", str(e)):
                     del self.s["creation"]
                     self.save()
                 raise
@@ -554,6 +555,24 @@ class App:
         del self.s["creation"]
         self.save()
         print(f"{c['jira_site']}/browse/{key}\nBranch: {branch}")
+
+    def submit_issue(self, fields):
+        """Create the issue. Some projects keep Reporter off the create screen; Jira then
+        makes the API token's account the Reporter, which is fine when that is the
+        configured Reporter, so retry without the field."""
+        try:
+            return self.jira.api("/rest/api/3/issue", {"fields": fields})
+        except RuntimeError as e:
+            if not re.search(r"HTTP 400:.*\"reporter\":\s*\"[^\"]*cannot be set", str(e)):
+                raise
+        reporter = fields.pop("reporter")["accountId"]
+        if reporter != self.jira.api("/rest/api/3/myself")["accountId"]:
+            raise ValueError(
+                f"Jira project {self.c['project']} doesn't allow setting Reporter, so issues are "
+                "reported by the account in .local/jira.json. Use the Reporter's own API token, "
+                "or ask a Jira admin to add Reporter to the create screen."
+            )
+        return self.jira.api("/rest/api/3/issue", {"fields": fields})
 
     def overdue(self):
         return [
