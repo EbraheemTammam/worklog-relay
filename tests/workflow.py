@@ -347,10 +347,28 @@ class Workflow(unittest.TestCase):
                 )
 
 
+    def test_previous_workday(self):
+        day = lambda d, workdays=tasks.DEFAULT_WORKDAYS: tasks.report_day(
+            None, "UTC", workdays, tasks.datetime.date(2026, 12, d)
+        )
+        # 2026-12-03 is a Thursday. Default week: Sunday to Thursday.
+        self.assertEqual(day(6), "03-12-2026")  # Sunday -> Thursday
+        self.assertEqual(day(4), "03-12-2026")  # Friday -> Thursday
+        self.assertEqual(day(5), "03-12-2026")  # Saturday -> Thursday
+        self.assertEqual(day(7), "06-12-2026")  # Monday -> Sunday
+        self.assertEqual(day(3), "02-12-2026")  # Thursday -> Wednesday
+        monday_to_friday = ["Mon", "tue", "Wednesday", "thu", "fri"]
+        self.assertEqual(day(7, monday_to_friday), "04-12-2026")  # Monday -> Friday
+        self.assertEqual(day(8, ["tuesday"]), "01-12-2026")  # a week back
+        self.assertEqual(self.app.c["workdays"], list(tasks.DEFAULT_WORKDAYS))
+        for bad in ([], "monday", ["funday"]):
+            with self.assertRaises(ValueError):
+                tasks.workday_numbers(bad)
+
     def test_dates(self):
         self.create()
         tz = self.app.c["timezone"]
-        yesterday = tasks.report_day(None, tz)
+        yesterday = tasks.report_day(None, tz, self.app.c["workdays"])
         today = tasks.datetime.datetime.now(tasks.ZoneInfo(tz)).strftime("%d-%m-%Y")
         self.assertNotEqual(yesterday, today)
 

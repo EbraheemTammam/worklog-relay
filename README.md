@@ -136,7 +136,8 @@ The setup script creates `defaults.toml` from `defaults.example.toml`. Edit it:
 | Key | Default | Meaning |
 |---|---|---|
 | `jira_site` | (required) | Your site, for example `https://example.atlassian.net`. |
-| `timezone` | `UTC` | An IANA time zone name, such as `Europe/Berlin`. The report date is "yesterday" in this zone. |
+| `timezone` | `UTC` | An IANA time zone name, such as `Europe/Berlin`. The report date is calculated in this zone. |
+| `workdays` | Sunday to Thursday | The days you work, as a list of names, for example `["monday", "tuesday", "wednesday", "thursday", "friday"]`. Three-letter names work too. The report is dated the last workday before today. |
 | `done_status` | (required) | The status a 100% report moves the issue to, for example `Done`. |
 | `chat_enabled` | `false` | Send a Google Chat message for each report. |
 | `delay_minutes` | `30` | How long to wait before sending, from 0 to 1440. Gives you time to preview, cancel or undo. |
@@ -280,7 +281,7 @@ task-report prepare                                     # interactive
 task-report prepare --progress PROJ-123=70              # only this issue, no prompts
 task-report prepare --progress PROJ-123=100 --progress PROJ-140=40
 task-report prepare --delay 5                           # send in 5 minutes instead of delay_minutes
-task-report prepare --date 01-12-2026                   # date the report other than yesterday
+task-report prepare --date 01-12-2026                   # date the report other than the previous workday
 task-report prepare --max-commits 20                    # report only the oldest 20 commits per issue
 ```
 
@@ -340,7 +341,7 @@ Work Done:
 ```
 
 - Each bullet is the commit description followed by the 7-character short hash, code-styled and linked to the commit.
-- The date is **yesterday** in your `timezone` unless you pass `--date`.
+- The date is the **previous workday**: the last day in `workdays` before today, in your `timezone`. With the default Sunday-to-Thursday week, a report prepared on Sunday, Friday or Saturday is dated Thursday, and one prepared on Monday is dated Sunday. `--date` overrides it.
 - Bullets for a date that is already present join its list. A new date goes at the end of the section.
 - Level-3 headings like `02-12-2026` are also recognized as dates, so older hand-written sections keep working.
 - A commit already linked anywhere in Work Done is never added again.

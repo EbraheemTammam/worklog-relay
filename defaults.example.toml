@@ -2,7 +2,10 @@
 # A project file (projects/NAME.toml) can override any of these.
 
 jira_site = "https://example.atlassian.net"
-timezone = "UTC"                   # IANA name, e.g. "Europe/Berlin"; the report date is "yesterday" here
+timezone = "UTC"                   # IANA name, e.g. "Europe/Berlin"; used for the report date
+# Days you work. A report is dated the last workday before today, so with this
+# week a report prepared on Sunday is dated Thursday. Three-letter names work too.
+workdays = ["sunday", "monday", "tuesday", "wednesday", "thursday"]
 done_status = "Done"               # Jira status a 100% report moves the task to
 
 # Google Chat delivery. Off by default: prepare then only updates Jira,

@@ -22,6 +22,8 @@ REPO = None
 # Minutes to wait before each retry of a failed delivery.
 RETRY_MINUTES = (5, 15, 30, 60)
 DAY_FORMAT = "%d-%m-%Y"
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+DEFAULT_WORKDAYS = ("sunday", "monday", "tuesday", "wednesday", "thursday")
 
 
 def lock(handle):
@@ -430,6 +432,11 @@ def load_config(name):
             f"Unknown timezone {c.get('timezone')}. On Windows run: python -m pip install tzdata"
         ) from None
     c.setdefault("timezone", "UTC")
+    c.setdefault("workdays", list(DEFAULT_WORKDAYS))
+    try:
+        workday_numbers(c["workdays"])
+    except ValueError as e:
+        raise ValueError(f"{path.name} or defaults: {e}") from None
     if not c.get("repo"):
         raise ValueError(f"Set repo in {path.name} to the repository path.")
     c["repo"] = str(Path(c["repo"]).expanduser().resolve())
@@ -698,7 +705,7 @@ class App:
         if not rows:
             print("No updates to schedule.")
             return
-        day = report_day(getattr(args, "date", None), c["timezone"])
+        day = report_day(getattr(args, "date", None), c["timezone"], c["workdays"])
         msg = render(day, rows)
         size = len(msg.encode("utf-8"))
         if chat and size > 32000:
@@ -735,7 +742,7 @@ class App:
                         f"{key}: missing description; restore Work Done and retry."
                     )
                 if append_bullets(
-                    doc, row["commits"], r.get("day") or report_day(None, self.c["timezone"])
+                    doc, row["commits"], r.get("day") or report_day(None, self.c["timezone"], self.c["workdays"])
                 ):
                     self.jira.api(
                         "/rest/api/3/issue/" + row["id"],
@@ -956,15 +963,37 @@ def checked_key(key, c):
     return key
 
 
-def report_day(override, timezone):
-    """Date shown in the Chat message and the Work Done heading: yesterday unless overridden."""
+def workday_numbers(names):
+    """Weekday numbers (Monday = 0) for a list of day names; three-letter names work too."""
+    if isinstance(names, str) or not isinstance(names, (list, tuple)) or not names:
+        raise ValueError('workdays must be a list of day names, for example ["monday", "friday"]')
+    days = set()
+    for name in names:
+        key = str(name).strip().lower()
+        match = [i for i, day in enumerate(WEEKDAYS) if key in (day, day[:3])]
+        if not match:
+            raise ValueError(f"Unknown day in workdays: {name!r}")
+        days.add(match[0])
+    return days
+
+
+def report_day(override, timezone, workdays=DEFAULT_WORKDAYS, today=None):
+    """Date shown in the Chat message and the Work Done heading.
+
+    The last workday before today, unless overridden. With the default Sunday-Thursday week,
+    a report prepared on Sunday, Friday or Saturday is dated Thursday.
+    """
     if override:
         try:
             return datetime.datetime.strptime(override, DAY_FORMAT).strftime(DAY_FORMAT)
         except ValueError:
             raise ValueError("--date must be DD-MM-YYYY, for example 02-12-2026") from None
-    today = datetime.datetime.now(ZoneInfo(timezone)).date()
-    return (today - datetime.timedelta(days=1)).strftime(DAY_FORMAT)
+    days = workday_numbers(workdays)
+    day = today or datetime.datetime.now(ZoneInfo(timezone)).date()
+    while True:
+        day -= datetime.timedelta(days=1)
+        if day.weekday() in days:
+            return day.strftime(DAY_FORMAT)
 
 
 def delay_minutes(value):
@@ -1022,7 +1051,7 @@ def main():
     prepare.add_argument(
         "--date",
         metavar="DD-MM-YYYY",
-        help="Date for the Chat message and Work Done heading (default: yesterday)",
+        help="Date for the Chat message and Work Done heading (default: the previous workday)",
     )
     prepare.add_argument(
         "--delay",

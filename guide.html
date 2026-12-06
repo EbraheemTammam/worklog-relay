@@ -297,13 +297,13 @@ task-report authorize</pre></div>
 
       <div class="card tile">
         <h4><span class="c-acc">●</span> 3 · Prepare the report</h4>
-        <p>Finds new commits on your open, assigned tasks and asks for each task's percentage. It appends linked bullets under <b>Work Done</b>, grouped under <b>yesterday's date</b>, and schedules one Chat message to send after a delay: 30 minutes by default, or whatever <code class="i">delay_minutes</code> is set to in <code class="i">defaults.toml</code> or the project file.</p>
+        <p>Finds new commits on your open, assigned tasks and asks for each task's percentage. It appends linked bullets under <b>Work Done</b>, grouped under the <b>previous workday's date</b> (on Sunday that's Thursday; set your week with <code class="i">workdays</code> in <code class="i">defaults.toml</code>), and schedules one Chat message to send after a delay: 30 minutes by default, or whatever <code class="i">delay_minutes</code> is set to in <code class="i">defaults.toml</code> or the project file.</p>
         <div class="code"><div class="lang"><span>wsl</span><button class="copy">Copy</button></div><pre>task-report prepare
 <span class="cm"># or skip the prompts:</span>
 task-report prepare --progress PROJ-1234=70 --progress PROJ-1200=100
 <span class="cm"># change the wait for this report only (0–1440 minutes):</span>
 task-report prepare --delay 10
-<span class="cm"># use a date other than yesterday:</span>
+<span class="cm"># use a date other than the previous workday:</span>
 task-report prepare --date 01-12-2026</pre></div>
       </div>
     </div>
@@ -338,7 +338,7 @@ task-report prepare --date 01-12-2026</pre></div>
     <div class="card chatbox" style="margin-top:12px">
       <div class="avatar">E</div>
       <div class="msg">
-        <b>Jane Doe</b><time>example message · dated yesterday</time>
+        <b>Jane Doe</b><time>example message · dated the previous workday</time>
 <pre>02-12-2026
 
 task url: https://example.atlassian.net/browse/PROJ-1234
@@ -358,7 +358,7 @@ progress: 70%</pre>
       <div class="card cmd"><code>task-create --resume</code><p>Finishes creating the branch if Git failed after the Jira issue was created.</p></div>
       <div class="card cmd"><code>task-create --adopt PROJ-1234</code><p>Uses an issue that was created even though Jira's response was unclear. Check the issue in Jira first.</p></div>
       <div class="card cmd"><code>task-report prepare</code><p>Writes to Work Done and schedules the Chat message. If it fails partway, run it again to resume.</p></div>
-      <div class="card cmd"><code>task-report prepare --date DD-MM-YYYY</code><p>Uses this date instead of yesterday for the Chat message and the Work Done heading.</p></div>
+      <div class="card cmd"><code>task-report prepare --date DD-MM-YYYY</code><p>Uses this date instead of the previous workday for the Chat message and the Work Done heading.</p></div>
       <div class="card cmd"><code>task-report prepare --delay MINUTES</code><p>Overrides <code>delay_minutes</code> for one report. Use 0 to send in about a minute.</p></div>
       <div class="card cmd"><code>task-report prepare --max-commits N</code><p>Reports only the N oldest commits per task, for when the message is too long.</p></div>
       <div class="card cmd"><code>task-report list</code><p>Shows every report with its status and send time. Unsent overdue reports are marked OVERDUE with their last error.</p></div>
