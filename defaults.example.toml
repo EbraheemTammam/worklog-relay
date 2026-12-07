@@ -26,6 +26,7 @@ scheduler = "auto"
 # messages are written as before. Commit messages are sent to Anthropic's API.
 enabled = true
 model = "claude-opus-5-5"
+max_lines = 10                     # most lines per task (1-50); fewer when there is less to say
 
 [reporter]                         # Reporter and Assignee of created tasks
 name = "Jane Doe"

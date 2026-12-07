@@ -464,6 +464,9 @@ def load_config(name):
         ) from None
     c.setdefault("timezone", "UTC")
     c.setdefault("workdays", list(DEFAULT_WORKDAYS))
+    lines = c.get("summary", {}).get("max_lines", summary.DEFAULT_MAX_LINES)
+    if isinstance(lines, bool) or not isinstance(lines, int) or not 1 <= lines <= 50:
+        raise ValueError(f"{path.name} or defaults: [summary] max_lines must be a whole number from 1 to 50.")
     try:
         workday_numbers(c["workdays"])
     except ValueError as e:
@@ -605,13 +608,14 @@ class App:
         if getattr(args, "no_summary", False) or setting.get("enabled", True) is False:
             return
         model = setting.get("model", summary.DEFAULT_MODEL)
+        max_lines = setting.get("max_lines", summary.DEFAULT_MAX_LINES)
         for row in rows:
             if not row["commits"]:
                 continue
             messages = [c["summary"] for c in row["commits"]]
             while True:
                 try:
-                    lines = summary.summarize(row["title"], messages, model)
+                    lines = summary.summarize(row["title"], messages, model, max_lines)
                 except summary.NotConfigured:
                     return  # Claude isn't set up: keep the commit messages, quietly
                 except RuntimeError as e:

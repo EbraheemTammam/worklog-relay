@@ -341,8 +341,8 @@ class Workflow(unittest.TestCase):
         """Prepare a 40% report with Claude returning `outcomes` in turn."""
         calls = []
 
-        def fake(title, messages, model):
-            calls.append((title, messages, model))
+        def fake(title, messages, model, max_lines):
+            calls.append((title, messages, model, max_lines))
             outcome = outcomes[len(calls) - 1]
             if isinstance(outcome, Exception):
                 raise outcome
@@ -358,7 +358,7 @@ class Workflow(unittest.TestCase):
         self.push()
         self.push()
         calls, r = self.summarized(["Kept your notes safe during updates"])
-        self.assertEqual(calls, [("Test", ["Preserve human notes"] * 2, "claude-opus-5-5")])
+        self.assertEqual(calls, [("Test", ["Preserve human notes"] * 2, "claude-opus-5-5", 10)])
         self.assertEqual(self.bullets(), ["Kept your notes safe during updates"])
         self.assertEqual(len(self.recorded()), 2)
         self.assertIn("commits:\n- ", r["text"])  # Chat still lists the commit URLs
@@ -397,6 +397,21 @@ class Workflow(unittest.TestCase):
         self.push()
         calls, _ = self.summarized(answers=())
         self.assertEqual(calls, [])
+
+    def test_summary_max_lines(self):
+        self.create()
+        self.push()
+        self.app.c["summary"] = {"max_lines": 3}
+        calls, _ = self.summarized(["One", "Two"])  # fewer than the maximum is fine
+        self.assertEqual(calls[0][3], 3)
+        self.assertEqual(self.bullets(), ["One", "Two"])
+        self.assertIn("at most 3 lines", tasks.summary.SYSTEM.format(max_lines=3))
+        for bad in (0, 51, "ten", True):
+            project = tasks.read(tasks.ROOT / "projects/test.json")
+            project["summary"] = {"max_lines": bad}
+            tasks.write(tasks.ROOT / "projects/test.json", project)
+            with self.assertRaisesRegex(ValueError, "max_lines"):
+                tasks.load_config("test")
 
     def test_summary_module_without_sdk(self):
         with patch.dict(sys.modules, {"anthropic": None}):

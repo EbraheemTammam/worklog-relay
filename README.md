@@ -219,7 +219,7 @@ Skip this section if you keep `chat_enabled = false`. In that case `prepare` onl
 
 ### 6. Claude summaries (optional)
 
-By default Work Done gets one line per commit message. Commit messages are written for developers, so with Claude set up, `prepare` instead asks Claude for a short plain-language summary of each task's new commits, one to four lines about outcomes rather than implementation details:
+By default Work Done gets one line per commit message. Commit messages are written for developers, so with Claude set up, `prepare` instead asks Claude for a plain-language summary of each task's new commits. It covers every distinct piece of work, describing what changed rather than how it was coded, in as many lines as the work needs, up to `max_lines` (10 by default):
 
 ```
 Commit messages                                     Summary written to Work Done
@@ -231,7 +231,7 @@ To turn it on:
 
 1. Install the SDK: `./install.sh --summary` (or `python3 -m pip install anthropic`).
 2. Sign in to the Claude API: `ant auth login` (the [Anthropic CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart); with Go installed, `go install github.com/anthropics/anthropic-cli/v2/cmd/ant@latest`), or set `ANTHROPIC_API_KEY`. Usage is billed to your Anthropic Console organization; a summary costs well under one cent.
-3. That's it. The `[summary]` settings default to `enabled = true` and `model = "claude-opus-5-5"`.
+3. That's it. The `[summary]` settings default to `enabled = true`, `model = "claude-opus-5-5"` and `max_lines = 10`. `max_lines` is a ceiling, from 1 to 50: Claude writes fewer lines when there is less to say, and only the first `max_lines` are kept if it writes more.
 
 How it behaves:
 
