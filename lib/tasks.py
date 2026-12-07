@@ -677,7 +677,10 @@ class App:
             # Commits that came in by merging or rebasing onto the base branch are other
             # people's work: their subjects needn't follow the convention.
             own = set(git("rev-list", base + ".." + head, "--not", *base_refs).splitlines()) if base_refs else None
-            foreign = 0
+            # Off-convention commits that name another issue, and not this one, belong to
+            # another task (for example a branch this one was built on).
+            issue = re.compile(r"(?<![A-Za-z0-9])" + re.escape(c["project"]) + r"-\d+(?![0-9])")
+            foreign = other = 0
             for line in git(
                 "log",
                 "--reverse",
@@ -694,6 +697,10 @@ class App:
                     if own is not None and sha not in own:
                         foreign += 1
                         continue
+                    keys = set(issue.findall(subject))
+                    if keys and key not in keys:
+                        other += 1
+                        continue
                     raise ValueError(
                         f"{key}: reconcile malformed commit {sha}: {subject}"
                     )
@@ -707,6 +714,8 @@ class App:
                 commits.append({"url": prefix + sha, "summary": match[4], "sha": sha})
             if foreign:
                 print(f"{key}: skipped {foreign} commit(s) from {c['base_branch']} that aren't task commits.")
+            if other:
+                print(f"{key}: skipped {other} commit(s) that name other issues.")
             if not commits and not binding.get("reported"):
                 print(f"{key}: baseline recorded; waiting for a task commit.")
                 continue

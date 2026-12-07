@@ -211,6 +211,24 @@ class Workflow(unittest.TestCase):
         report = list(self.app.s["reports"].values())[-1]
         self.assertEqual([c["sha"] for c in report["rows"][0]["commits"]], [own])
 
+    def test_other_task_commits_skipped(self):
+        self.create()
+        # This branch was built on another task's work, whose subject misses a bracket.
+        self.git("commit", "--allow-empty", "-m", "[PROJ-2][ADD] specs")
+        self.git("push", "origin", "HEAD")
+        own = self.push()
+        self.report(40)
+        report = list(self.app.s["reports"].values())[-1]
+        self.assertEqual([c["sha"] for c in report["rows"][0]["commits"]], [own])
+
+    def test_malformed_commit_naming_this_task_stops(self):
+        self.create()
+        self.git("commit", "--allow-empty", "-m", "[PROJ-1][ADD] specs")
+        self.git("push", "origin", "HEAD")
+        self.push()
+        with self.assertRaisesRegex(ValueError, "reconcile malformed commit"):
+            self.report(40)
+
     def test_malformed_task_commit_stops(self):
         self.create()
         self.git("commit", "--allow-empty", "-m", "fixed the thing")
