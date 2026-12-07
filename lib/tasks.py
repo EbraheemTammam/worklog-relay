@@ -618,6 +618,11 @@ class App:
         remote_tips = git(
             "for-each-ref", "--format=%(objectname)", "refs/remotes/" + remote + "/"
         ).splitlines()
+        base_refs = [
+            ref
+            for ref in ("refs/remotes/" + remote + "/" + c["base_branch"], "refs/heads/" + c["base_branch"])
+            if git("rev-parse", "--verify", "--quiet", ref + "^{commit}", check=False) == 0
+        ]
         for hit in self.jira.assigned(c["project"]):
             key = hit["key"]
             if specified and key not in specified:
@@ -658,6 +663,10 @@ class App:
                     f"{key}: saved boundary is outside branch history. Reconcile the branch before reporting."
                 )
             commits = []
+            # Commits that came in by merging or rebasing onto the base branch are other
+            # people's work: their subjects needn't follow the convention.
+            own = set(git("rev-list", base + ".." + head, "--not", *base_refs).splitlines()) if base_refs else None
+            foreign = 0
             for line in git(
                 "log",
                 "--reverse",
@@ -671,6 +680,9 @@ class App:
                     r"\[([^\]]+)\]\[([^\]]+)\]\[([^\]]+)\]\s+(.+)", subject
                 )
                 if not match:
+                    if own is not None and sha not in own:
+                        foreign += 1
+                        continue
                     raise ValueError(
                         f"{key}: reconcile malformed commit {sha}: {subject}"
                     )
@@ -682,6 +694,8 @@ class App:
                 ):
                     raise ValueError(f"{key}: push commit {sha} before reporting.")
                 commits.append({"url": prefix + sha, "summary": match[4], "sha": sha})
+            if foreign:
+                print(f"{key}: skipped {foreign} commit(s) from {c['base_branch']} that aren't task commits.")
             if not commits and not binding.get("reported"):
                 print(f"{key}: baseline recorded; waiting for a task commit.")
                 continue

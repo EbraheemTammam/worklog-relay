@@ -182,6 +182,27 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.jira.issues, {})
         self.assertNotIn("creation", self.app.s)
 
+    def test_merged_base_commits_skipped(self):
+        self.create()
+        # A colleague's commit on main, outside the convention, merged into the task branch.
+        self.git("switch", "main")
+        self.git("commit", "--allow-empty", "-m", "PROJ-9 create an empty data source")
+        self.git("push", "origin", "main")
+        self.git("switch", "fix/PROJ-1-test")
+        self.git("merge", "--no-ff", "--no-edit", "main")
+        own = self.push()
+        self.report(40)
+        report = list(self.app.s["reports"].values())[-1]
+        self.assertEqual([c["sha"] for c in report["rows"][0]["commits"]], [own])
+
+    def test_malformed_task_commit_stops(self):
+        self.create()
+        self.git("commit", "--allow-empty", "-m", "fixed the thing")
+        self.git("push", "origin", "HEAD")
+        self.push()
+        with self.assertRaisesRegex(ValueError, "reconcile malformed commit"):
+            self.report(40)
+
     def test_creation_defaults(self):
         client = integrations.Jira(
             self.app.c, {"email": "unit@example.test", "jira_token": "dummy"}

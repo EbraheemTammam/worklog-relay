@@ -233,6 +233,7 @@ For example:
 - `ACTION` is free text. `ADD`, `UPDATE`, `FIX` and `REMOVE` are typical.
 - The **description**, the text after the brackets, becomes the bullet in Jira.
 - A commit in the range that doesn't match the pattern **stops** `prepare` with its hash, so nothing is reported wrongly. Reword it with `git rebase` or move the boundary past it with `bind --from`.
+- Commits that are already on the remote base branch (for example `origin/main`) are other people's work that came in when you merged or rebased onto it. Those are skipped when they don't follow the pattern, and `prepare` prints how many it skipped. Your own task commits are still reported after your branch is merged.
 - Merge commits are ignored.
 - Commits must be **pushed**, meaning reachable from a remote-tracking branch of `remote`. `prepare` runs `git fetch --prune` first.
 
@@ -409,7 +410,7 @@ One install serves any number of repositories. Add a `projects/NAME.toml` for ea
 | Message or symptom | Fix |
 |---|---|
 | `Unknown project` or no project detected | Run from inside the repository, or pass `--project NAME` after the subcommand. Check that `repo` is the repository's top-level path. |
-| `reconcile malformed commit <sha>` | A commit subject doesn't follow the convention. Reword it, or `bind --from` past it. |
+| `reconcile malformed commit <sha>` | A commit on your branch, and not on the remote base branch, doesn't follow the convention. Reword it, or `bind --from` past it. If it's a colleague's commit that came from the base branch, run `git fetch` so the remote base branch includes it. |
 | `push commit <sha> before reporting` | Push the branch to `remote`. |
 | `multiple branches: …` / `branch … is missing` | `task-report bind KEY BRANCH`. |
 | `saved boundary is outside branch history` | The branch was rebased or reset. Use `bind KEY BRANCH --from COMMIT` to set a new boundary. |
