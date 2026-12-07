@@ -182,6 +182,22 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.jira.issues, {})
         self.assertNotIn("creation", self.app.s)
 
+    def test_create_starts_from_remote_base(self):
+        # Local main is one commit behind origin/main.
+        self.git("commit", "--allow-empty", "-m", "Colleague's work")
+        self.git("push", "origin", "main")
+        latest = self.git("rev-parse", "HEAD")
+        self.git("reset", "--hard", "HEAD~1")
+        self.create()
+        self.assertEqual(self.git("rev-parse", "HEAD"), latest)
+        self.assertEqual(self.app.s["branches"]["PROJ-1"]["sha"], latest)
+
+    def test_create_falls_back_to_local_base(self):
+        self.git("remote", "remove", "origin")
+        local = self.git("rev-parse", "main")
+        self.create()
+        self.assertEqual(self.app.s["branches"]["PROJ-1"]["sha"], local)
+
     def test_merged_base_commits_skipped(self):
         self.create()
         # A colleague's commit on main, outside the convention, merged into the task branch.

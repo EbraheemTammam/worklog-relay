@@ -158,7 +158,7 @@ The file name (`my-service`) is the project name used by `--project`.
 | `repo` | Absolute path of the local Git repository. `~` is expanded. |
 | `project` | Jira project key, for example `PROJ`. |
 | `bitbucket_repo` | Web URL of the repository, for example `https://bitbucket.org/team/my-service`. Commit links are `<bitbucket_repo>/commits/<sha>`. |
-| `base_branch` | Branch new task branches start from, for example `main`. It must exist locally. |
+| `base_branch` | Branch new task branches start from, for example `main` or `development`. `task-create` fetches it and starts from the remote copy (`<remote>/<base_branch>`), or from your local copy when the remote has none. Commits already on it that don't follow the commit convention are skipped when reporting. |
 | `remote` | Remote that pushed commits must be reachable from, for example `origin`. |
 | `chat_space` | Google Chat space, `spaces/XXXXXXXXXXX`. Needed only when `chat_enabled = true`. |
 | `[category] name` | Value of your category custom field on new issues. |
@@ -247,7 +247,7 @@ task-create --type feature --title 'Validate source versions'
 This:
 
 1. Creates a Jira issue in the project, of the issue type mapped from `--type`, with the template description, your category and sprint, and you as Reporter and Assignee.
-2. Creates the local branch `feature/PROJ-123-validate-source-versions` from `base_branch`. Your current checkout isn't changed.
+2. Fetches `base_branch` from `remote` and creates the local branch `feature/PROJ-123-validate-source-versions` from the up-to-date remote copy, so the branch doesn't start behind even when your local `main` is stale. If the fetch fails, or the branch exists only locally, it starts from your local `base_branch` and prints a warning. Your current checkout isn't changed.
 3. Prints the issue URL and branch name.
 
 Switch to the branch when you're ready: `git switch feature/PROJ-123-validate-source-versions`.

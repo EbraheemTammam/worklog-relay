@@ -496,9 +496,7 @@ class App:
                 )
             if not re.fullmatch(r"[a-z][a-z0-9-]*", args.type):
                 raise ValueError("Invalid work type")
-            base = git(
-                "rev-parse", "--verify", "refs/heads/" + c["base_branch"] + "^{commit}"
-            )
+            base = self.creation_base()
             fields = self.jira.creation_fields(
                 c, args.type, args.title, read(ROOT / "templates/issue.json")
             )
@@ -555,6 +553,19 @@ class App:
         del self.s["creation"]
         self.save()
         print(f"{c['jira_site']}/browse/{key}\nBranch: {branch}")
+
+    def creation_base(self):
+        """Commit new task branches start from: the freshly fetched remote base branch,
+        so a stale local copy doesn't make the branch start behind (and later pull
+        colleagues' commits into the reported range). Falls back to the local branch."""
+        c = self.c
+        branch, remote = c["base_branch"], c["remote"]
+        if git("fetch", "--quiet", remote, branch, check=False):
+            print(f"Warning: could not fetch {remote}/{branch}; using the local {branch}.", file=sys.stderr)
+        for ref in ("refs/remotes/" + remote + "/" + branch, "refs/heads/" + branch):
+            if git("rev-parse", "--verify", "--quiet", ref + "^{commit}", check=False) == 0:
+                return git("rev-parse", ref + "^{commit}")
+        raise ValueError(f"Base branch {branch} exists neither on {remote} nor locally. Check base_branch.")
 
     def submit_issue(self, fields):
         """Create the issue. Some projects keep Reporter off the create screen; Jira then

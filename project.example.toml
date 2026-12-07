@@ -3,7 +3,7 @@
 repo = "/home/YOU/code/my-service"
 project = "PROJ"                   # Jira project key
 bitbucket_repo = "https://bitbucket.org/your-team/my-service"
-base_branch = "main"
+base_branch = "main"                # new task branches start from <remote>/<base_branch>
 remote = "origin"
 chat_space = "spaces/REPLACE_ME"   # needed only when chat_enabled = true
 
