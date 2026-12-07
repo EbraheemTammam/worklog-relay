@@ -297,7 +297,7 @@ task-report authorize</pre></div>
 
       <div class="card tile">
         <h4><span class="c-acc">●</span> 3 · Prepare the report</h4>
-        <p>Finds new commits on your open, assigned tasks and asks for each task's percentage. It appends one plain-text bullet per commit under <b>Work Done</b> (or, with Claude set up, a short plain-language summary you approve first: <code class="i">./install.sh --summary</code>, then <code class="i">ant auth login</code>), grouped under the <b>previous workday's date</b> (on Sunday that's Thursday; set your week with <code class="i">workdays</code> in <code class="i">defaults.toml</code>), and schedules one Chat message to send after a delay: 30 minutes by default, or whatever <code class="i">delay_minutes</code> is set to in <code class="i">defaults.toml</code> or the project file.</p>
+        <p>Finds new commits on your open, assigned tasks and asks for each task's percentage. It appends one plain-text bullet per commit under <b>Work Done</b> (or, when Claude Code or Codex is installed, a short plain-language summary you approve first), grouped under the <b>previous workday's date</b> (on Sunday that's Thursday; set your week with <code class="i">workdays</code> in <code class="i">defaults.toml</code>), and schedules one Chat message to send after a delay: 30 minutes by default, or whatever <code class="i">delay_minutes</code> is set to in <code class="i">defaults.toml</code> or the project file.</p>
         <div class="code"><div class="lang"><span>wsl</span><button class="copy">Copy</button></div><pre>task-report prepare
 <span class="cm"># or skip the prompts:</span>
 task-report prepare --progress PROJ-1234=70 --progress PROJ-1200=100
@@ -361,8 +361,8 @@ progress: 70%</pre>
       <div class="card cmd"><code>task-report prepare --date DD-MM-YYYY</code><p>Uses this date instead of the previous workday for the Chat message and the Work Done heading.</p></div>
       <div class="card cmd"><code>task-report prepare --delay MINUTES</code><p>Overrides <code>delay_minutes</code> for one report. Use 0 to send in about a minute.</p></div>
       <div class="card cmd"><code>task-report prepare --max-commits N</code><p>Reports only the N oldest commits per task, for when the message is too long.</p></div>
-      <div class="card cmd"><code>task-report prepare --yes</code><p>Accepts Claude's Work Done summaries without asking.</p></div>
-      <div class="card cmd"><code>task-report prepare --no-summary</code><p>Writes one Work Done line per commit message for this report, without asking Claude.</p></div>
+      <div class="card cmd"><code>task-report prepare --yes</code><p>Accepts the Work Done summaries without asking.</p></div>
+      <div class="card cmd"><code>task-report prepare --no-summary</code><p>Writes one Work Done line per commit message for this report, without a summary.</p></div>
       <div class="card cmd"><code>task-report list</code><p>Shows every report with its status and send time. Unsent overdue reports are marked OVERDUE with their last error.</p></div>
       <div class="card cmd"><code>task-report preview ID</code><p>Shows the exact Chat message that will be sent.</p></div>
       <div class="card cmd"><code>task-report undo [ID]</code><p>Reverses the most recent report: cancels it if unsent, removes its Work Done lines (commit messages or summary) and resets the commits so you can prepare again. Asks for confirmation first.</p></div>
@@ -415,12 +415,12 @@ progress: 70%</pre>
 
     <details class="card">
       <summary>Can Work Done read like a summary instead of my commit messages?</summary>
-      <div class="body"><p>Yes. Install the SDK with <code class="i">./install.sh --summary</code> and sign in to the Claude API with <code class="i">ant auth login</code> (or set <code class="i">ANTHROPIC_API_KEY</code>). <code class="i">prepare</code> then asks Claude for plain-language lines describing each task's work, as many as needed up to <code class="i">max_lines</code> (10 by default), shows them, and asks: <b>Y</b>es, <b>r</b>egenerate, or <b>c</b>ommit messages instead. Without the SDK or a sign-in, the commit messages are written as before. Only the task title and the one-line commit messages are sent to Anthropic, never code; a summary costs well under one cent, billed to your Anthropic Console organization. Turn it off with <code class="i">enabled = false</code> under <code class="i">[summary]</code> in <code class="i">defaults.toml</code>.</p></div>
+      <div class="body"><p>Yes, automatically, when the Claude Code CLI (<code class="i">claude</code>) or the Codex CLI (<code class="i">codex</code>) is installed and signed in. It uses that sign-in, so there is no API key and no extra billing. Claude Code is tried first, then Codex. <code class="i">prepare</code> asks the agent for plain-language lines describing each task's work, as many as needed up to <code class="i">max_lines</code> (10 by default), shows them, and asks: <b>Y</b>es, <b>r</b>egenerate, or <b>c</b>ommit messages instead. With neither installed, or if both fail, the commit messages are written as before. Only the task title and the one-line commit messages are sent to the agent, never code. Turn it off with <code class="i">enabled = false</code> under <code class="i">[summary]</code> in <code class="i">defaults.toml</code>.</p></div>
     </details>
 
     <details class="card">
       <summary>Where are my secrets stored?</summary>
-      <div class="body"><p>In <code class="i">.local/</code>, which only your WSL user can read. Your settings are in <code class="i">defaults.toml</code> and <code class="i">projects/</code> in <code class="i">~/tools/worklog-relay</code>, outside every project repository. The Claude sign-in from <code class="i">ant auth login</code> is kept by the Anthropic CLI under <code class="i">~/.config/anthropic/</code>. The scripts never commit, push, switch branches or start a Time Doctor timer.</p></div>
+      <div class="body"><p>In <code class="i">.local/</code>, which only your WSL user can read. Your settings are in <code class="i">defaults.toml</code> and <code class="i">projects/</code> in <code class="i">~/tools/worklog-relay</code>, outside every project repository. The Claude Code or Codex sign-in is kept by that CLI. The scripts never commit, push, switch branches or start a Time Doctor timer.</p></div>
     </details>
   </section>
 

@@ -2,6 +2,7 @@ import argparse
 import contextlib
 import copy
 import io
+import json
 import os
 import subprocess
 import sys
@@ -338,11 +339,11 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(self.bullets()), 2)
 
     def summarized(self, *outcomes, answers=("y",), **flags):
-        """Prepare a 40% report with Claude returning `outcomes` in turn."""
+        """Prepare a 40% report with the summary agent returning `outcomes` in turn."""
         calls = []
 
-        def fake(title, messages, model, max_lines):
-            calls.append((title, messages, model, max_lines))
+        def fake(title, messages, max_lines, agents, models):
+            calls.append((title, messages, max_lines, agents, models))
             outcome = outcomes[len(calls) - 1]
             if isinstance(outcome, Exception):
                 raise outcome
@@ -358,7 +359,7 @@ class Workflow(unittest.TestCase):
         self.push()
         self.push()
         calls, r = self.summarized(["Kept your notes safe during updates"])
-        self.assertEqual(calls, [("Test", ["Preserve human notes"] * 2, "claude-opus-5-5", 10)])
+        self.assertEqual(calls, [("Test", ["Preserve human notes"] * 2, 10, ["claude", "codex"], {})])
         self.assertEqual(self.bullets(), ["Kept your notes safe during updates"])
         self.assertEqual(len(self.recorded()), 2)
         self.assertIn("commits:\n- ", r["text"])  # Chat still lists the commit URLs
@@ -375,14 +376,14 @@ class Workflow(unittest.TestCase):
     def test_summary_falls_back_to_commit_messages(self):
         self.create()
         self.push()
-        # Claude isn't set up: the commit messages are used, without asking.
-        self.summarized(tasks.summary.NotConfigured("no key"), answers=())
+        # No coding agent installed: the commit messages are used, without asking.
+        self.summarized(tasks.summary.NotConfigured("none installed"), answers=())
         self.assertEqual(self.bullets(), ["Preserve human notes"])
         self.push()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.summarized(RuntimeError("can't reach the Anthropic API"), answers=())
-        self.assertIn("no summary (can't reach the Anthropic API)", out.getvalue())
+            self.summarized(RuntimeError("claude: not logged in"), answers=())
+        self.assertIn("no summary (claude: not logged in)", out.getvalue())
         self.assertEqual(self.bullets(), ["Preserve human notes"] * 2)
 
     def test_summary_options(self):
@@ -391,32 +392,32 @@ class Workflow(unittest.TestCase):
         calls, _ = self.summarized(answers=(), no_summary=True)
         self.assertEqual(calls, [])
         self.push()
+        self.app.c["summary"] = {"agents": ["codex"], "codex_model": "m1"}
         calls, _ = self.summarized(["Done"], answers=(), yes=True)  # accepted without asking
+        self.assertEqual(calls[0][3:], (["codex"], {"codex": "m1"}))
         self.assertEqual(self.bullets(), ["Preserve human notes", "Done"])
         self.app.c["summary"] = {"enabled": False}
         self.push()
         calls, _ = self.summarized(answers=())
         self.assertEqual(calls, [])
 
-    def test_summary_max_lines(self):
+    def test_summary_settings(self):
         self.create()
         self.push()
         self.app.c["summary"] = {"max_lines": 3}
         calls, _ = self.summarized(["One", "Two"])  # fewer than the maximum is fine
-        self.assertEqual(calls[0][3], 3)
+        self.assertEqual(calls[0][2], 3)
         self.assertEqual(self.bullets(), ["One", "Two"])
         self.assertIn("at most 3 lines", tasks.summary.SYSTEM.format(max_lines=3))
-        for bad in (0, 51, "ten", True):
+        bad = [{"max_lines": v} for v in (0, 51, "ten", True)]
+        bad += [{"agents": v} for v in ([], ["gemini"], "claude")]
+        for setting in bad:
             project = tasks.read(tasks.ROOT / "projects/test.json")
-            project["summary"] = {"max_lines": bad}
+            project["summary"] = setting
             tasks.write(tasks.ROOT / "projects/test.json", project)
-            with self.assertRaisesRegex(ValueError, "max_lines"):
+            with self.assertRaisesRegex(ValueError, "max_lines|agents"):
                 tasks.load_config("test")
 
-    def test_summary_module_without_sdk(self):
-        with patch.dict(sys.modules, {"anthropic": None}):
-            with self.assertRaises(summary.NotConfigured):
-                REAL_SUMMARIZE("Task", ["x"])
 
     def test_state(self):
         self.create()
@@ -861,6 +862,74 @@ class Workflow(unittest.TestCase):
         (tasks.ROOT / "projects/test.toml").write_text('repo = "unterminated\n')
         with self.assertRaisesRegex(ValueError, "test.toml: invalid TOML"):
             tasks.load_config("test")
+
+
+@unittest.skipIf(os.name == "nt", "fake agent CLIs are POSIX scripts")
+class Agents(unittest.TestCase):
+    """summary.summarize against fake `claude` and `codex` executables on PATH."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.log = self.dir / "calls.log"
+        env = {"PATH": str(self.dir), "AGENT_LOG": str(self.log)}
+        environ = patch.dict(os.environ, env)
+        environ.start()
+        self.addCleanup(environ.stop)
+
+    def agent(self, name, body):
+        path = self.dir / name
+        path.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "open(os.environ['AGENT_LOG'], 'a').write(json.dumps(sys.argv) + '\\n')\n"
+            + body
+        )
+        path.chmod(0o755)
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def claude_ok(self, lines):
+        self.agent("claude", "sys.stdin.read()\n" + f"print(json.dumps({{'type': 'result', 'subtype': 'success', "
+                   f"'is_error': False, 'result': '', 'structured_output': {{'lines': {lines!r}}}}}))\n")
+
+    def codex_ok(self, lines):
+        self.agent("codex", "out = sys.argv[sys.argv.index('--output-last-message') + 1]\n"
+                   f"json.dump({{'lines': {lines!r}}}, open(out, 'w'))\n")
+
+    def test_none_installed(self):
+        with self.assertRaises(summary.NotConfigured):
+            REAL_SUMMARIZE("Task", ["x"])
+
+    def test_claude_first(self):
+        self.claude_ok(["- Added tests", "  ", "Fixed   a bug", "Extra"])
+        self.codex_ok(["unused"])
+        lines = REAL_SUMMARIZE("Task", ["x"], max_lines=2, models={"claude": "opus"})
+        self.assertEqual(lines, ["Added tests", "Fixed a bug"])  # cleaned and capped
+        (argv,) = self.calls()
+        self.assertEqual(Path(argv[0]).name, "claude")
+        self.assertIn("-p", argv)
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--model") + 1], "opus")
+
+    def test_claude_error_falls_back_to_codex(self):
+        self.agent("claude", "print(json.dumps({'subtype': 'success', 'is_error': True, 'result': 'Not logged in'}))\n")
+        self.codex_ok(["Added tests"])
+        self.assertEqual(REAL_SUMMARIZE("Task", ["x"]), ["Added tests"])
+        self.assertEqual([Path(a[0]).name for a in self.calls()], ["claude", "codex"])
+        argv = self.calls()[1]
+        self.assertEqual(argv[1], "exec")
+        self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
+
+    def test_all_fail(self):
+        self.agent("claude", "sys.exit(1)\n")
+        self.agent("codex", "sys.stderr.write('auth required'); sys.exit(1)\n")
+        with self.assertRaisesRegex(RuntimeError, "claude: no output; codex: auth required"):
+            REAL_SUMMARIZE("Task", ["x"])
+        with self.assertRaisesRegex(ValueError, "Unknown summary agent"):
+            REAL_SUMMARIZE("Task", ["x"], agents=["gemini"])
 
 
 class Scheduler(unittest.TestCase):

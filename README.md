@@ -5,11 +5,11 @@ Turn the commits you push into progress reports in your issue tracker and your t
 `worklog-relay` is a small command-line tool with two commands:
 
 - **`task-create`** creates an issue from a template with your team's fields (type, category, sprint, reporter, assignee) and a local Git branch for it.
-- **`task-report`** finds the new pushed commits on your open issues and asks how far along each one is. It adds the day's work to each issue's **Work Done** section, as the commit messages or as a short plain-language summary written by Claude, then posts one summary message to a Google Chat space after a delay you choose. A report at 100% moves the issue to Done once the message has been sent.
+- **`task-report`** finds the new pushed commits on your open issues and asks how far along each one is. It adds the day's work to each issue's **Work Done** section, as the commit messages or as a short plain-language summary written by the Claude Code or Codex CLI on your machine, then posts one summary message to a Google Chat space after a delay you choose. A report at 100% moves the issue to Done once the message has been sent.
 
 It works well when an AI agent or a strict commit convention writes your commits, because every commit already says which issue it belongs to.
 
-> **Supported today:** Jira Cloud (issues), Bitbucket Cloud (commit links), Google Chat (messages, optional), Claude (Work Done summaries, optional).
+> **Supported today:** Jira Cloud (issues), Bitbucket Cloud (commit links), Google Chat (messages, optional), Claude Code or Codex CLI (Work Done summaries, optional).
 > **Planned:** other trackers such as ClickUp, plus GitHub and GitLab commit links. See [Roadmap](#roadmap).
 
 The tool never stages, commits, pushes, switches branches or starts a time tracker. It only reads your Git history and writes to the tracker and chat you configure.
@@ -46,7 +46,7 @@ task-create ──► Jira issue (from template) + local branch  feature/PROJ-12
                          │  git push
 task-report prepare ──► finds new pushed commits per open, assigned issue
                          │  asks: "PROJ-123 progress 0–100?"
-                         ├─► optional: Claude summarizes the commits; you approve
+                         ├─► optional: Claude Code or Codex summarizes; you approve
                          ├─► Jira: appends the lines under Work Done, dated
                          └─► queues a Chat message, sent after delay_minutes
                                         │
@@ -65,7 +65,7 @@ Each issue has a **reporting boundary**, the last commit already reported. `prep
   - `tzdata` on native Windows, for time zones (`python -m pip install tzdata`).
 - **A Jira Cloud account** with an API token.
 - **Optional:** a Google Workspace account and a Google Cloud project, if you want Chat messages.
-- **Optional:** the `anthropic` Python package and an Anthropic Console account, if you want [Claude summaries](#6-claude-summaries-optional) in Work Done.
+- **Optional:** the [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI (`claude`) or the [Codex](https://developers.openai.com/codex/cli) CLI (`codex`), installed and signed in, if you want [plain-language summaries](#6-plain-language-summaries-optional) in Work Done.
 
 Supported platforms: **Linux** (Debian, Ubuntu and others with systemd), **WSL** on Windows, and **native Windows**.
 
@@ -87,7 +87,7 @@ cd ~/tools/worklog-relay
 2. Creates `.local/` with mode 700, for credentials and state.
 3. Creates `defaults.toml`, and `projects/NAME.toml` when you pass `--project NAME`, from the example files.
 4. Links `task-report` and `task-create` into `~/.local/bin`, or into the folder given with `--bin DIR`, and tells you if that folder isn't on your `PATH`.
-5. With `--summary`, installs the `anthropic` package for [Claude summaries](#6-claude-summaries-optional). On Windows the switch is `-Summary`.
+5. Tells you whether `claude` or `codex` was found for [plain-language summaries](#6-plain-language-summaries-optional).
 
 ### Windows (PowerShell)
 
@@ -217,9 +217,9 @@ Skip this section if you keep `chat_enabled = false`. In that case `prepare` onl
 
 `task-create` copies `templates/issue.json` into each new issue's description. It is an [Atlassian Document Format](https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/) document with level-2 headings **Problem**, **Requirements**, **Acceptance Criteria**, **Work Done** and **Verification**. Edit it freely, but keep a **Work Done** heading, or a bold `Work Done:` paragraph, because `prepare` writes there.
 
-### 6. Claude summaries (optional)
+### 6. Plain-language summaries (optional)
 
-By default Work Done gets one line per commit message. Commit messages are written for developers, so with Claude set up, `prepare` instead asks Claude for a plain-language summary of each task's new commits. It covers every distinct piece of work, describing what changed rather than how it was coded, in as many lines as the work needs, up to `max_lines` (10 by default):
+By default Work Done gets one line per commit message. Commit messages are written for developers, so when a coding agent CLI is installed, `prepare` instead asks it for a plain-language summary of each task's new commits. It covers every distinct piece of work, describing what changed rather than how it was coded, in as many lines as the work needs, up to `max_lines` (10 by default):
 
 ```
 Commit messages                                     Summary written to Work Done
@@ -227,17 +227,17 @@ Add pytest fixtures for kafka consumer mocks   →    • Expanded automated tes
 Fix flaky test_reconnect timeout in ws handler      • Fixed an unreliable reconnection test
 ```
 
-To turn it on:
+The summary is written by the coding agent already on your machine, with the account it is signed in with: no API key and no extra billing beyond your existing plan.
 
-1. Install the SDK: `./install.sh --summary` (or `python3 -m pip install anthropic`).
-2. Sign in to the Claude API: `ant auth login` (the [Anthropic CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart); with Go installed, `go install github.com/anthropics/anthropic-cli/v2/cmd/ant@latest`), or set `ANTHROPIC_API_KEY`. Usage is billed to your Anthropic Console organization; a summary costs well under one cent.
-3. That's it. The `[summary]` settings default to `enabled = true`, `model = "claude-opus-5-5"` and `max_lines = 10`. `max_lines` is a ceiling, from 1 to 50: Claude writes fewer lines when there is less to say, and only the first `max_lines` are kept if it writes more.
+1. Have [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`) or [Codex](https://developers.openai.com/codex/cli) (`codex`) installed, on your `PATH` and signed in. Check with `claude -p "hi"` or `codex exec "hi"`.
+2. That's it. The tool runs `claude -p` in headless mode, with no tools, no MCP servers and no saved session, in an empty temporary folder. If Claude Code is missing or fails, it runs `codex exec` in a read-only sandbox instead.
+3. The `[summary]` settings default to `enabled = true`, `agents = ["claude", "codex"]` (the order they are tried) and `max_lines = 10`. `claude_model` and `codex_model` optionally pick a model; by default each CLI uses its own. `max_lines` is a ceiling, from 1 to 50: fewer lines are written when there is less to say, and only the first `max_lines` are kept if there are more.
 
 How it behaves:
 
-- `prepare` shows each summary and asks: **Y**es (use it), **r**egenerate, or **c**ommit messages instead. `--yes` accepts without asking, and `--no-summary` skips Claude for one report. `enabled = false` turns it off.
-- When the SDK isn't installed or you aren't signed in, the commit messages are used, silently. When the API fails (network, rate limit), `prepare` says so and uses the commit messages, so a report is never blocked.
-- Only the task title and the one-line commit messages are sent to Anthropic's API, never code or diffs. Check that your employer allows this before turning it on.
+- `prepare` shows each summary and asks: **Y**es (use it), **r**egenerate, or **c**ommit messages instead. `--yes` accepts without asking, and `--no-summary` skips the summary for one report. `enabled = false` turns it off.
+- When neither CLI is installed, the commit messages are used, silently. When every installed one fails (not signed in, usage limit, network, a five-minute timeout), `prepare` says so and uses the commit messages, so a report is never blocked.
+- Only the task title and the one-line commit messages are sent to the agent's provider (Anthropic or OpenAI), never code or diffs. Check that your employer allows this.
 - The Chat message still lists every commit URL, and the hidden issue property still records the commits, so nothing is reported twice and `undo` removes exactly the summary lines.
 
 ## Commit message convention
@@ -370,7 +370,7 @@ Work Done:
     • Handle empty version strings
 ```
 
-- Each bullet is the commit description as plain text, or a plain-language summary of the day's commits when [Claude summaries](#6-claude-summaries-optional) are set up. The commits themselves are linked in the Chat message, and in Jira's Development panel if your code host is connected to Jira.
+- Each bullet is the commit description as plain text, or a plain-language summary of the day's commits when [summaries](#6-plain-language-summaries-optional) are on. The commits themselves are linked in the Chat message, and in Jira's Development panel if your code host is connected to Jira.
 - The date is the **previous workday**: the last day in `workdays` before today, in your `timezone`. With the default Sunday-to-Thursday week, a report prepared on Sunday, Friday or Saturday is dated Thursday, and one prepared on Monday is dated Sunday. `--date` overrides it.
 - Bullets for a date that is already present join its list. A new date goes at the end of the section.
 - Level-3 headings like `02-12-2026` are also recognized as dates, so older hand-written sections keep working.
@@ -438,8 +438,8 @@ One install serves any number of repositories. Add a `projects/NAME.toml` for ea
 
 | Message or symptom | Fix |
 |---|---|
-| No summary is offered | The `anthropic` package isn't installed, or you aren't signed in: run `ant auth status`, then `ant auth login`. Check that `[summary] enabled` isn't `false`. |
-| `no summary (…)`, then commit messages are used | The Claude API call failed: network, rate limit, credits, or an unknown `[summary] model`. The report goes ahead with the commit messages. |
+| No summary is offered | Neither `claude` nor `codex` is on the `PATH` of the shell running `prepare`, or `[summary] enabled` is `false`. |
+| `no summary (…)`, then commit messages are used | Every installed agent failed; the message names each one's error: not signed in (run `claude` or `codex login` once), a usage limit, the network, or an unknown `claude_model` / `codex_model`. The report goes ahead with the commit messages. |
 | `Unknown project` or no project detected | Run from inside the repository, or pass `--project NAME` after the subcommand. Check that `repo` is the repository's top-level path. |
 | `reconcile malformed commit <sha>` | A commit on your branch, not on the remote base branch and not naming another issue, doesn't follow the convention. Reword it, or `bind --from` past it. If it's a colleague's commit that came from the base branch, run `git fetch` so the remote base branch includes it. |
 | `push commit <sha> before reporting` | Push the branch to `remote`. |
@@ -461,7 +461,7 @@ One install serves any number of repositories. Add a `projects/NAME.toml` for ea
 - `.gitignore` excludes `.local/`, `defaults.toml` and `projects/*.toml`. Never commit them.
 - The only Google scope requested is `chat.messages.create`. The tool can post messages as you, but can't read them.
 - The Google sign-in uses the desktop loopback flow with PKCE and a random state value.
-- With Claude summaries on, each task's title and one-line commit messages are sent to Anthropic's API; code and diffs never are. The Claude sign-in is kept by the Anthropic CLI under `~/.config/anthropic/`, not in this folder.
+- With summaries on, each task's title and one-line commit messages are sent to the Claude Code or Codex CLI, and so to Anthropic or OpenAI; code and diffs never are. The agent runs without tools in an empty temporary folder (Codex in a read-only sandbox). Its sign-in is kept by the CLI itself, not in this folder.
 - One global lock file prevents two runs, such as a scheduled `deliver` and your `prepare`, from changing state at the same time. The lock is released while `prepare` waits for your input.
 
 ## Development
@@ -476,7 +476,7 @@ The tests run offline. They use fake Jira and Chat services, real temporary Git 
 |---|---|
 | `lib/tasks.py` | Commands, state, Git and the Work Done document editing. |
 | `lib/integrations.py` | Jira REST client, Google OAuth and Chat delivery. |
-| `lib/summary.py` | Optional Claude summaries for Work Done. |
+| `lib/summary.py` | Optional Work Done summaries via the local Claude Code or Codex CLI. |
 | `lib/scheduler.py` | One-time wake-ups for WSL, Windows and systemd. |
 | `task-report`, `task-create`, `*.cmd` | Thin launchers for POSIX shells and Windows. |
 | `install.sh`, `install.ps1` | Setup scripts for Linux/WSL and Windows. |

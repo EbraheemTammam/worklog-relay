@@ -467,6 +467,12 @@ def load_config(name):
     lines = c.get("summary", {}).get("max_lines", summary.DEFAULT_MAX_LINES)
     if isinstance(lines, bool) or not isinstance(lines, int) or not 1 <= lines <= 50:
         raise ValueError(f"{path.name} or defaults: [summary] max_lines must be a whole number from 1 to 50.")
+    agents = c.get("summary", {}).get("agents", list(summary.DEFAULT_AGENTS))
+    if not isinstance(agents, list) or not agents or any(a not in summary.RUNNERS for a in agents):
+        raise ValueError(
+            f"{path.name} or defaults: [summary] agents must list one or more of "
+            + ", ".join(summary.RUNNERS) + '; for example agents = ["claude", "codex"].'
+        )
     try:
         workday_numbers(c["workdays"])
     except ValueError as e:
@@ -602,22 +608,24 @@ class App:
         raise ValueError(f"Base branch {branch} exists neither on {remote} nor locally. Check base_branch.")
 
     def summarize(self, rows, args):
-        """Give each row the Work Done lines to write: a plain-language summary by Claude
-        when it's configured, otherwise one line per commit message."""
+        """Give each row the Work Done lines to write: a plain-language summary by the local
+        coding agent (Claude Code, else Codex) when one is installed, otherwise one line per
+        commit message."""
         setting = self.c.get("summary", {})
         if getattr(args, "no_summary", False) or setting.get("enabled", True) is False:
             return
-        model = setting.get("model", summary.DEFAULT_MODEL)
         max_lines = setting.get("max_lines", summary.DEFAULT_MAX_LINES)
+        agents = setting.get("agents", list(summary.DEFAULT_AGENTS))
+        models = {a: setting[a + "_model"] for a in summary.RUNNERS if setting.get(a + "_model")}
         for row in rows:
             if not row["commits"]:
                 continue
             messages = [c["summary"] for c in row["commits"]]
             while True:
                 try:
-                    lines = summary.summarize(row["title"], messages, model, max_lines)
+                    lines = summary.summarize(row["title"], messages, max_lines, agents, models)
                 except summary.NotConfigured:
-                    return  # Claude isn't set up: keep the commit messages, quietly
+                    return  # no coding agent installed: keep the commit messages, quietly
                 except RuntimeError as e:
                     print(f"{row['key']}: no summary ({e}); using the commit messages.")
                     break
@@ -921,7 +929,7 @@ class App:
             c for c in row["commits"]
             if commit_sha(c) not in done and c["url"] not in done
         ]
-        # A Claude summary replaces the per-commit lines when every commit is still new.
+        # A summary replaces the per-commit lines when every commit is still new.
         lines = row.get("lines") if commits and len(commits) == len(row["commits"]) else None
         lines = lines or [c["summary"] for c in commits]
         if entry is None:
@@ -1234,12 +1242,12 @@ def main():
     prepare.add_argument(
         "--no-summary",
         action="store_true",
-        help="Write one Work Done line per commit message, without a Claude summary",
+        help="Write one Work Done line per commit message, without a summary",
     )
     prepare.add_argument(
         "--yes",
         action="store_true",
-        help="Accept the Claude summary without asking",
+        help="Accept the Work Done summary without asking",
     )
     undo = sub.add_parser("undo", help="Reverse the most recent report (or REPORT_ID)")
     undo.add_argument("id", nargs="?")

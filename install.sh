@@ -1,25 +1,22 @@
 #!/usr/bin/env bash
 # Set up worklog-relay on Linux or WSL. Safe to run again: it never overwrites settings.
 #
-#   ./install.sh [--project NAME] [--bin DIR] [--summary]
+#   ./install.sh [--project NAME] [--bin DIR]
 #
 #   --project NAME   also create projects/NAME.toml from the example
 #   --bin DIR        where to link task-report and task-create (default: ~/.local/bin)
-#   --summary        install the anthropic package for Claude-written Work Done summaries
 set -eu
 
 ROOT=$(cd "$(dirname "$(realpath "$0")")" && pwd)
 BIN="$HOME/.local/bin"
 PROJECT=""
-SUMMARY=""
 
-usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while [ $# -gt 0 ]; do
   case $1 in
     --project) PROJECT=${2:?--project needs a name}; shift 2 ;;
     --bin) BIN=${2:?--bin needs a folder}; shift 2 ;;
-    --summary) SUMMARY=1; shift ;;
     -h|--help) usage ;;
     *) echo "Unknown option: $1" >&2; usage 2 ;;
   esac
@@ -44,10 +41,12 @@ if ! python3 -c 'import tomllib' 2>/dev/null && ! python3 -c 'import tomli' 2>/d
     || { echo "Could not install tomli. Install it yourself, e.g. 'python3 -m pip install tomli' or 'sudo apt install python3-tomli', then rerun." >&2; exit 1; }
 fi
 
-if [ -n "$SUMMARY" ]; then
-  step "Installing anthropic (Claude summaries)"
-  python3 -m pip install --user --quiet anthropic \
-    || { echo "Could not install anthropic. Install it yourself (python3 -m pip install anthropic), then rerun." >&2; exit 1; }
+if command -v claude >/dev/null; then
+  step "Claude Code found: Work Done summaries will use it"
+elif command -v codex >/dev/null; then
+  step "Codex found: Work Done summaries will use it"
+else
+  step "No Claude Code or Codex CLI: Work Done will list commit messages (optional)"
 fi
 
 echo "Preparing $ROOT"
@@ -93,6 +92,6 @@ Done. Next steps (details in README.md, "Configuration"):
   2. Create projects/NAME.toml: ./install.sh --project NAME, then set repo, project key and the rest.
   3. Create .local/jira.json with your Jira email and API token, then: chmod 600 .local/*.json
   4. Optional, Google Chat: save the OAuth client as .local/google.json and run: task-report authorize
-  4b. Optional, Claude summaries: ./install.sh --summary, then sign in with: ant auth login (or set ANTHROPIC_API_KEY)
+  4b. Optional, plain-language summaries: install and sign in to Claude Code (claude) or Codex (codex)
   5. Check the setup offline: bash tests/workflow.sh
 EOF
