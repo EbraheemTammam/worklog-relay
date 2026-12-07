@@ -47,6 +47,18 @@ class Jira:
             + "?fields=description,assignee,status,project"
         )
 
+    def get_property(self, issue, name):
+        """A hidden issue property's value, or None when it isn't set."""
+        try:
+            return self.api(f"/rest/api/3/issue/{urllib.parse.quote(issue, safe='')}/properties/{name}")["value"]
+        except RuntimeError as e:
+            if "HTTP 404" in str(e):
+                return None
+            raise
+
+    def set_property(self, issue, name, value):
+        self.api(f"/rest/api/3/issue/{urllib.parse.quote(issue, safe='')}/properties/{name}", value, "PUT")
+
     def assigned(self, project):
         token = None
         while True:

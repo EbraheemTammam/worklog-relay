@@ -1,4 +1,5 @@
 import argparse
+import collections
 import copy
 import datetime
 import json
@@ -22,6 +23,8 @@ REPO = None
 # Minutes to wait before each retry of a failed delivery.
 RETRY_MINUTES = (5, 15, 30, 60)
 DAY_FORMAT = "%d-%m-%Y"
+# Hidden Jira issue property recording which commits each report wrote to Work Done.
+PROPERTY = "worklog-relay"
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 DEFAULT_WORKDAYS = ("sunday", "monday", "tuesday", "wednesday", "thursday")
 
@@ -254,21 +257,16 @@ def section_links(doc):
 
 
 def append_bullets(doc, commits, day):
-    """Add one linked bullet per new commit to the Work Done group for `day`.
+    """Add one bullet per commit to the Work Done group for `day`.
 
     A missing group is added at the end of Work Done as a Jira date chip followed
-    by a bullet list, matching the hand-written format. Commits already linked
-    anywhere in Work Done are skipped.
+    by a bullet list, matching the hand-written format. The caller leaves out
+    commits that were already reported (see the issue property).
     """
-    existing = set(section_links(doc))
-    items = []
-    for commit in commits:
-        if commit["url"] in existing:
-            continue
-        items.append(
-            {"type": "listItem", "content": [{"type": "paragraph", "content": bullet(commit)}]}
-        )
-        existing.add(commit["url"])
+    items = [
+        {"type": "listItem", "content": [{"type": "paragraph", "content": bullet(commit)}]}
+        for commit in commits
+    ]
     if not items:
         return False
     nodes = doc["content"]
@@ -301,34 +299,62 @@ def append_bullets(doc, commits, day):
 
 
 def bullet(commit):
-    """Plain description followed by the short commit ID, linked to the commit."""
-    sha = commit["url"].rstrip("/").rsplit("/", 1)[-1]
-    return [
-        {"type": "text", "text": commit["summary"] + " "},
-        {
-            "type": "text",
-            "text": sha[:7],
-            "marks": [
-                {"type": "link", "attrs": {"href": commit["url"]}},
-                {"type": "code"},
-            ],
-        },
-    ]
+    """The commit description as plain text. Commits are linked in the Chat message."""
+    return [{"type": "text", "text": commit["summary"]}]
 
 
-def remove_bullets(doc, urls):
-    """Remove Work Done bullets linking to any of `urls`.
+def item_text(item):
+    return "".join(
+        t.get("text", "")
+        for p in item.get("content", [])
+        for t in p.get("content", [])
+        if isinstance(t, dict)
+    ).strip()
+
+
+def day_texts(doc, day):
+    """Bullet texts under the date line for `day` in Work Done."""
+    nodes = doc["content"]
+    start, end = work_section(doc)
+    current, out = None, []
+    for n in nodes[start:end]:
+        current = node_day(n) or current
+        if current == day and n.get("type") == "bulletList":
+            out += [item_text(li) for li in n["content"]]
+    return out
+
+
+def remove_bullets(doc, urls=frozenset(), day=None, texts=()):
+    """Remove Work Done bullets that link to any of `urls` (the older linked format),
+    and, under the date line for `day`, one plain bullet per entry of `texts`,
+    newest first.
 
     A date line is removed too, but only when every list under it was emptied here.
     """
     nodes = doc["content"]
     start, end = work_section(doc)
     section = list(nodes[start:end])
+    wanted = list(texts)
+    doomed = set()
+    current, places = None, []
+    for i, n in enumerate(section):
+        current = node_day(n) or current
+        if current == day and n.get("type") == "bulletList":
+            places += [(i, k) for k in range(len(n["content"]))]
+    for i, k in reversed(places):
+        text = item_text(section[i]["content"][k])
+        if text in wanted:
+            wanted.remove(text)
+            doomed.add((i, k))
     emptied = set()
     removed = 0
     for i, n in enumerate(section):
         if n.get("type") == "bulletList":
-            items = [li for li in n["content"] if not urls & set(links(li))]
+            items = [
+                li
+                for k, li in enumerate(n["content"])
+                if (i, k) not in doomed and not urls & set(links(li))
+            ]
             removed += len(n["content"]) - len(items)
             if items:
                 section[i] = {**n, "content": items}
@@ -350,6 +376,10 @@ def remove_bullets(doc, urls):
             drop.add(i)
     nodes[start:end] = [n for i, n in enumerate(section) if i not in drop]
     return True
+
+
+def commit_sha(commit):
+    return commit.get("sha") or commit["url"].rstrip("/").rsplit("/", 1)[-1]
 
 
 def is_blank(node):
@@ -655,7 +685,11 @@ class App:
                 raise ValueError(f"{key}: branch {branch} is missing. Use bind.")
             head = git("rev-parse", "refs/heads/" + branch)
             prefix = c["bitbucket_repo"].rstrip("/") + "/commits/"
+            record = self.jira.get_property(hit["id"], PROPERTY) or {}
+            recorded = [sha for e in record.get("reports", []) for sha in e.get("commits", [])]
             if "sha" not in binding:
+                # First report on this machine: start after the last commit already
+                # reported, from the issue property or, for older reports, Work Done links.
                 doc = self.jira.issue(key)["fields"]["description"]
                 urls = section_links(doc) if doc else []
                 shas = [
@@ -663,11 +697,16 @@ class App:
                     for u in urls
                     if u.startswith(prefix)
                     and re.fullmatch("[0-9a-f]{40}", u[len(prefix) :])
+                ] + recorded
+                reached = [
+                    sha for sha in shas
+                    if git("merge-base", "--is-ancestor", sha, head, check=False) == 0
                 ]
-                binding["sha"] = shas[-1] if shas else head
+                binding["sha"] = reached[-1] if reached else head
                 binding["reported"] = bool(shas)
                 self.s["branches"][key] = binding
                 self.save()
+            recorded = set(recorded)
             base = binding["sha"]
             if git("merge-base", "--is-ancestor", base, head, check=False):
                 raise ValueError(
@@ -711,6 +750,8 @@ class App:
                     for tip in remote_tips
                 ):
                     raise ValueError(f"{key}: push commit {sha} before reporting.")
+                if sha in recorded:
+                    continue  # already reported, from another machine or before an undo
                 commits.append({"url": prefix + sha, "summary": match[4], "sha": sha})
             if foreign:
                 print(f"{key}: skipped {foreign} commit(s) from {c['base_branch']} that aren't task commits.")
@@ -789,19 +830,10 @@ class App:
                     f"{key} is no longer eligible. Cancel {r['id']} and prepare again."
                 )
             if row["commits"]:
-                doc = copy.deepcopy(issue["fields"]["description"])
-                if not doc:
-                    raise ValueError(
-                        f"{key}: missing description; restore Work Done and retry."
-                    )
-                if append_bullets(
-                    doc, row["commits"], r.get("day") or report_day(None, self.c["timezone"], self.c["workdays"])
-                ):
-                    self.jira.api(
-                        "/rest/api/3/issue/" + row["id"],
-                        {"fields": {"description": doc}},
-                        "PUT",
-                    )
+                self.write_work_done(
+                    r, row, issue,
+                    r.get("day") or report_day(None, self.c["timezone"], self.c["workdays"]),
+                )
         chat = r.get("chat", True)
         if chat:
             r.update(status="queued", due=time.time() + 60 * r.get("delay", 30))
@@ -828,6 +860,38 @@ class App:
         )
         self.wake(r)
         self.tidy()
+
+    def write_work_done(self, r, row, issue, day):
+        """Append this report's commits to Work Done and record them in the issue property.
+
+        The property entry is saved first as unwritten, then the description, then the
+        entry is marked written, so a rerun after a failure neither loses nor repeats
+        bullets.
+        """
+        key = row["key"]
+        doc = copy.deepcopy(issue["fields"]["description"])
+        if not doc:
+            raise ValueError(f"{key}: missing description; restore Work Done and retry.")
+        record = self.jira.get_property(row["id"], PROPERTY) or {"version": 1, "reports": []}
+        entry = next((e for e in record["reports"] if e["id"] == r["id"]), None)
+        if entry and entry.get("written"):
+            return
+        done = {sha for e in record["reports"] if e["id"] != r["id"] for sha in e.get("commits", [])}
+        done |= set(section_links(doc))  # older reports linked each commit in Work Done
+        commits = [
+            c for c in row["commits"]
+            if commit_sha(c) not in done and c["url"] not in done
+        ]
+        if entry is None:
+            entry = {"id": r["id"], "day": day, "commits": [commit_sha(c) for c in commits], "written": False}
+            record["reports"].append(entry)
+            self.jira.set_property(row["id"], PROPERTY, record)
+        elif collections.Counter(c["summary"] for c in commits) <= collections.Counter(day_texts(doc, day)):
+            commits = []  # an earlier attempt already wrote them
+        if append_bullets(doc, commits, day):
+            self.jira.api("/rest/api/3/issue/" + row["id"], {"fields": {"description": doc}}, "PUT")
+        entry["written"] = True
+        self.jira.set_property(row["id"], PROPERTY, record)
 
     def when(self, r):
         zone = ZoneInfo(self.c["timezone"])
@@ -894,16 +958,26 @@ class App:
             r["status"] = "cancelled"
             self.save()
         for row in r["rows"]:
-            urls = {c["url"] for c in row["commits"]}
-            if urls:
+            if row["commits"]:
+                record = self.jira.get_property(row["id"], PROPERTY) or {"reports": []}
+                entry = next((e for e in record["reports"] if e["id"] == r["id"]), None)
                 issue = self.jira.issue(row["id"])
                 doc = copy.deepcopy(issue["fields"]["description"])
-                if doc and remove_bullets(doc, urls):
+                if entry:
+                    shas = set(entry["commits"])
+                    texts = [c["summary"] for c in row["commits"] if commit_sha(c) in shas]
+                    changed = doc and remove_bullets(doc, day=entry["day"], texts=texts)
+                else:  # reports from before the issue property: bullets link their commits
+                    changed = doc and remove_bullets(doc, {c["url"] for c in row["commits"]})
+                if changed:
                     self.jira.api(
                         "/rest/api/3/issue/" + row["id"],
                         {"fields": {"description": doc}},
                         "PUT",
                     )
+                if entry:
+                    record["reports"].remove(entry)
+                    self.jira.set_property(row["id"], PROPERTY, record)
             before = row.get("before")
             if before is None:
                 # Reports prepared before `undo` existed: start at the first commit's parent.

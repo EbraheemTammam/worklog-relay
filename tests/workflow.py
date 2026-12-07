@@ -20,6 +20,7 @@ class FakeJira:
         self.site = site
         self.issues = {}
         self.transitions = []
+        self.properties = {}
         self.reporter = "me"
         self.reporter_on_screen = True
 
@@ -68,6 +69,12 @@ class FakeJira:
 
     def assigned(self, project):
         return list(self.issues.values())
+
+    def get_property(self, issue, name):
+        return copy.deepcopy(self.properties.get((issue, name)))
+
+    def set_property(self, issue, name, value):
+        self.properties[(issue, name)] = copy.deepcopy(value)
 
     def issue(self, key):
         return copy.deepcopy(self.issues["1"])
@@ -138,6 +145,16 @@ class Workflow(unittest.TestCase):
             argparse.Namespace(title="Test", type="fix", adopt=None, resume=False)
         )
         self.git("switch", "fix/PROJ-1-test")
+
+    def bullets(self):
+        """Texts of the bullets in the test issue's Work Done section."""
+        doc = self.jira.issue("1")["fields"]["description"]
+        a, b = tasks.work_section(doc)
+        return [tasks.item_text(li) for n in doc["content"][a:b] if n["type"] == "bulletList" for li in n["content"]]
+
+    def recorded(self):
+        record = self.jira.get_property("1", tasks.PROPERTY) or {"reports": []}
+        return [sha for e in record["reports"] for sha in e["commits"]]
 
     def push(self):
         self.git(
@@ -284,9 +301,36 @@ class Workflow(unittest.TestCase):
         report = self.report(75)
         self.assertEqual(report["status"], "queued")
         document = self.jira.issue("1")["fields"]["description"]
-        self.assertEqual(len(tasks.section_links(document)), 1)
+        self.assertEqual(self.bullets(), ["Preserve human notes"])  # not written twice
         levels = [n["attrs"]["level"] for n in document["content"] if n["type"] == "heading"]
         self.assertEqual(levels, [2, 2, 2, 2, 2])
+
+    def test_other_machine_uses_issue_property(self):
+        """A second install has no local state: the issue property says what was reported."""
+        self.create()
+        first = self.push()
+        self.report(30)
+        self.app.s["branches"].clear()  # as on a fresh machine
+        self.app.s["reports"].clear()
+        self.app.s["latest"].clear()
+        self.app.save()
+        second = self.push()
+        r = self.report(50)
+        self.assertEqual([c["sha"] for c in r["rows"][0]["commits"]], [second])
+        self.assertEqual(self.recorded(), [first, second])
+        self.assertEqual(len(self.bullets()), 2)
+
+    def test_recorded_commits_never_repeat(self):
+        """Commits in the issue property are skipped even if the local boundary is older."""
+        self.create()
+        start = self.app.s["branches"]["PROJ-1"]["sha"]
+        self.push()
+        self.report(30)
+        self.app.s["branches"]["PROJ-1"]["sha"] = start  # e.g. bind --from an older commit
+        newer = self.push()
+        r = self.report(50)
+        self.assertEqual([c["sha"] for c in r["rows"][0]["commits"]], [newer])
+        self.assertEqual(len(self.bullets()), 2)
 
     def test_state(self):
         self.create()
@@ -301,25 +345,22 @@ class Workflow(unittest.TestCase):
         sha = self.push()
         r = self.report(100)
         url = self.app.c["bitbucket_repo"] + "/commits/" + sha
-        self.assertEqual(
-            tasks.section_links(self.jira.issue("1")["fields"]["description"]), [url]
-        )
+        # Work Done gets plain text; the commit is recorded in the hidden issue property.
+        self.assertEqual(self.bullets(), ["Preserve human notes"])
+        self.assertEqual(tasks.section_links(self.jira.issue("1")["fields"]["description"]), [])
+        self.assertEqual(self.recorded(), [sha])
         self.assertEqual(
             r["text"],
             r["day"] + "\n\ntask url: " + r["rows"][0]["url"]
             + "\ncommits:\n- " + url + "\nprogress: 100%",
         )
-        doc = self.jira.issue("1")["fields"]["description"]
-        self.assertFalse(tasks.append_bullets(doc, r["rows"][0]["commits"], r["day"]))
         with patch.object(sys, "argv", ["task-report", "cancel", r["id"], "--project", "test"]):
             tasks.main()
         self.app = tasks.App("test")
         self.assertEqual(self.app.s["reports"][r["id"]]["status"], "cancelled")
         r2 = self.report(80)
         self.assertNotIn("commits:", r2["text"])
-        self.assertEqual(
-            tasks.section_links(self.jira.issue("1")["fields"]["description"]), [url]
-        )
+        self.assertEqual(self.bullets(), ["Preserve human notes"])
 
     def test_deliver(self):
         self.create()
@@ -490,7 +531,7 @@ class Workflow(unittest.TestCase):
                 (2, "Verification"),
             ],
         )
-        self.assertEqual(len(tasks.section_links(self.jira.issue("1")["fields"]["description"])), 3)
+        self.assertEqual(len(self.bullets()), 3)
         with self.assertRaises(ValueError):
             prepare(40, date="2027-01-05")
 
@@ -521,17 +562,15 @@ class Workflow(unittest.TestCase):
         self.assertTrue(tasks.append_bullets(doc, [commit(1)], "25-11-2026"))
         self.assertEqual(len(doc["content"][2]["content"]), 2)
         added = doc["content"][2]["content"][1]["content"][0]["content"]
-        self.assertEqual(added[0], {"type": "text", "text": "change 1 "})
-        self.assertEqual(added[1]["text"], "1")
-        self.assertEqual(added[1]["marks"][0]["attrs"]["href"], commit(1)["url"])
+        self.assertEqual(added, [{"type": "text", "text": "change 1"}])
+        self.assertEqual(tasks.day_texts(doc, "25-11-2026"), ["installed tools", "change 1"])
         # A new date: a date chip and list at the end, before trailing blank lines.
         self.assertTrue(tasks.append_bullets(doc, [commit(2)], "02-12-2026"))
         self.assertEqual(tasks.node_day(doc["content"][-3]), "02-12-2026")
         self.assertEqual(doc["content"][-2]["type"], "bulletList")
         self.assertEqual(doc["content"][-1], {"type": "paragraph"})
-        # Already linked: nothing to add.
-        self.assertFalse(tasks.append_bullets(doc, [commit(1)], "02-12-2026"))
-        self.assertEqual(len(tasks.section_links(doc)), 2)
+        self.assertEqual(tasks.day_texts(doc, "02-12-2026"), ["change 2"])
+        self.assertFalse(tasks.append_bullets(doc, [], "02-12-2026"))
 
 
     def test_bind_from(self):
@@ -555,7 +594,7 @@ class Workflow(unittest.TestCase):
         self.push()
         self.push()
         first = self.report(40)
-        self.assertEqual(len(tasks.section_links(self.jira.issue("1")["fields"]["description"])), 2)
+        self.assertEqual(len(self.bullets()), 2)
         self.push()
         second = self.report(60)
 
@@ -569,7 +608,8 @@ class Workflow(unittest.TestCase):
 
         self.app.undo(second, confirm=False)
         self.assertEqual(second["status"], "undone")
-        self.assertEqual(len(tasks.section_links(self.jira.issue("1")["fields"]["description"])), 2)
+        self.assertEqual(len(self.bullets()), 2)
+        self.assertEqual(len(self.recorded()), 2)
         self.assertEqual(self.app.s["latest"]["PROJ-1"], first["id"])
         self.assertEqual(self.app.s["branches"]["PROJ-1"]["percent"], 40)
         with self.assertRaises(ValueError):
@@ -582,7 +622,8 @@ class Workflow(unittest.TestCase):
         self.app = tasks.App("test")
         self.assertEqual(self.app.s["reports"][first["id"]]["status"], "undone")
         doc = self.jira.issue("1")["fields"]["description"]
-        self.assertEqual(tasks.section_links(doc), [])
+        self.assertEqual(self.bullets(), [])
+        self.assertEqual(self.recorded(), [])
         self.assertFalse(any(tasks.node_day(n) for n in doc["content"]))
         binding = self.app.s["branches"]["PROJ-1"]
         self.assertEqual(binding["sha"], start)
@@ -603,10 +644,17 @@ class Workflow(unittest.TestCase):
             chip("01-12-2026"), note,
             chip("02-12-2026"), own,
         ]}
+        def linked(text, url):  # the older format: description plus a linked short hash
+            return {"type": "listItem", "content": [{"type": "paragraph", "content": [
+                {"type": "text", "text": text + " "},
+                {"type": "text", "text": "abc1234", "marks": [{"type": "link", "attrs": {"href": url}}]}]}]}
+
         commit = {"url": "https://bitbucket.example/commits/abc", "summary": "x"}
-        tasks.append_bullets(doc, [commit], "02-12-2026")
+        own["content"].append(linked("x", commit["url"]))
         tasks.append_bullets(doc, [{"url": "https://bitbucket.example/commits/def", "summary": "y"}], "03-12-2026")
-        self.assertTrue(tasks.remove_bullets(doc, {commit["url"], "https://bitbucket.example/commits/def"}))
+        doc["content"][-1]["content"].append(linked("z", "https://bitbucket.example/commits/def"))
+        # Plain bullet "y" by text under its date, linked bullets by URL.
+        self.assertTrue(tasks.remove_bullets(doc, {commit["url"], "https://bitbucket.example/commits/def"}, "03-12-2026", ["y"]))
         days = [tasks.node_day(n) for n in doc["content"] if tasks.node_day(n)]
         # 01-12 has notes and 02-12 still has your bullet; only the emptied 03-12 goes.
         self.assertEqual(days, ["01-12-2026", "02-12-2026"])
@@ -667,12 +715,12 @@ class Workflow(unittest.TestCase):
         self.output.assert_not_called()
         self.wakeups.assert_not_called()
         self.assertEqual(self.jira.transitions, ["/rest/api/3/issue/1/transitions"])
-        self.assertEqual(len(tasks.section_links(self.jira.issue("1")["fields"]["description"])), 1)
+        self.assertEqual(len(self.bullets()), 1)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.app.undo(r, confirm=False)
         self.assertIn("Google Chat is disabled", out.getvalue())
-        self.assertEqual(tasks.section_links(self.jira.issue("1")["fields"]["description"]), [])
+        self.assertEqual(self.bullets(), [])
         # The default is off.
         project = tasks.read(tasks.ROOT / "projects/test.json")
         del project["chat_enabled"]

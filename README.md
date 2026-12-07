@@ -54,7 +54,7 @@ task-report prepare ──► finds new pushed commits per open, assigned issue
                                         └─► at 100%: moves the issue to Done
 ```
 
-Each issue has a **reporting boundary**, the last commit already reported. `prepare` reports only commits after it, then moves the boundary forward. A commit is never reported twice.
+Each issue has a **reporting boundary**, the last commit already reported. `prepare` reports only commits after it, then moves the boundary forward. Every reported commit is also recorded in a hidden property on the Jira issue, so a commit is never reported twice, even from another machine.
 
 ## Requirements
 
@@ -287,7 +287,7 @@ task-report prepare --date 01-12-2026                   # date the report other 
 task-report prepare --max-commits 20                    # report only the oldest 20 commits per issue
 ```
 
-**The first report on a branch.** When an issue has no binding yet, its boundary is the last commit already linked in its Work Done section. If there is none, the boundary is the current branch tip: `prepare` prints `baseline recorded; waiting for a task commit`, and only later commits are reported. To report commits that already exist, set the boundary yourself:
+**The first report on a branch.** When an issue has no binding yet, its boundary is the last commit recorded in the issue's hidden `worklog-relay` property (or, for issues reported by older versions, the last commit linked in Work Done). If there is none, the boundary is the current branch tip: `prepare` prints `baseline recorded; waiting for a task commit`, and only later commits are reported. To report commits that already exist, set the boundary yourself:
 
 ```sh
 task-report bind PROJ-123 feature/PROJ-123-validate-source-versions --from abc1234
@@ -338,15 +338,15 @@ The next report starts **after** `abc1234`. Use `bind` without `--from` for a re
 ```
 Work Done:
   📅 Dec 2, 2026
-    • Reject missing source versions  a1b2c3d
-    • Handle empty version strings  e4f5a6b
+    • Reject missing source versions
+    • Handle empty version strings
 ```
 
-- Each bullet is the commit description followed by the 7-character short hash, code-styled and linked to the commit.
+- Each bullet is the commit description as plain text, so the description stays readable. The commits themselves are linked in the Chat message, and in Jira's Development panel if your code host is connected to Jira.
 - The date is the **previous workday**: the last day in `workdays` before today, in your `timezone`. With the default Sunday-to-Thursday week, a report prepared on Sunday, Friday or Saturday is dated Thursday, and one prepared on Monday is dated Sunday. `--date` overrides it.
 - Bullets for a date that is already present join its list. A new date goes at the end of the section.
 - Level-3 headings like `02-12-2026` are also recognized as dates, so older hand-written sections keep working.
-- A commit already linked anywhere in Work Done is never added again.
+- Which commits each report wrote is recorded in a hidden issue property, `worklog-relay`. It isn't shown in Jira's interface. It keeps a commit from being added twice, lets a second machine continue where the first stopped, and lets `undo` remove exactly that report's bullets. Bullets written by older versions, which link their commit, are still recognized.
 
 The tool reads the description, edits it, and writes the whole description back. Jira has no compare-and-swap, so **don't edit the same issue while `prepare` runs**. The tool assumes you are the only one editing your issues' Work Done sections.
 

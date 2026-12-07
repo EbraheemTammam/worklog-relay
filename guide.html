@@ -297,7 +297,7 @@ task-report authorize</pre></div>
 
       <div class="card tile">
         <h4><span class="c-acc">●</span> 3 · Prepare the report</h4>
-        <p>Finds new commits on your open, assigned tasks and asks for each task's percentage. It appends linked bullets under <b>Work Done</b>, grouped under the <b>previous workday's date</b> (on Sunday that's Thursday; set your week with <code class="i">workdays</code> in <code class="i">defaults.toml</code>), and schedules one Chat message to send after a delay: 30 minutes by default, or whatever <code class="i">delay_minutes</code> is set to in <code class="i">defaults.toml</code> or the project file.</p>
+        <p>Finds new commits on your open, assigned tasks and asks for each task's percentage. It appends one plain-text bullet per commit under <b>Work Done</b>, grouped under the <b>previous workday's date</b> (on Sunday that's Thursday; set your week with <code class="i">workdays</code> in <code class="i">defaults.toml</code>), and schedules one Chat message to send after a delay: 30 minutes by default, or whatever <code class="i">delay_minutes</code> is set to in <code class="i">defaults.toml</code> or the project file.</p>
         <div class="code"><div class="lang"><span>wsl</span><button class="copy">Copy</button></div><pre>task-report prepare
 <span class="cm"># or skip the prompts:</span>
 task-report prepare --progress PROJ-1234=70 --progress PROJ-1200=100
