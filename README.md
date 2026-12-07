@@ -5,11 +5,11 @@ Turn the commits you push into progress reports in your issue tracker and your t
 `worklog-relay` is a small command-line tool with two commands:
 
 - **`task-create`** creates an issue from a template with your team's fields (type, category, sprint, reporter, assignee) and a local Git branch for it.
-- **`task-report`** finds the new pushed commits on your open issues and asks how far along each one is. It appends the commits to each issue's **Work Done** section, then posts one summary message to a Google Chat space after a delay you choose. A report at 100% moves the issue to Done once the message has been sent.
+- **`task-report`** finds the new pushed commits on your open issues and asks how far along each one is. It adds the day's work to each issue's **Work Done** section, as the commit messages or as a short plain-language summary written by Claude, then posts one summary message to a Google Chat space after a delay you choose. A report at 100% moves the issue to Done once the message has been sent.
 
 It works well when an AI agent or a strict commit convention writes your commits, because every commit already says which issue it belongs to.
 
-> **Supported today:** Jira Cloud (issues), Bitbucket Cloud (commit links), Google Chat (messages, optional).
+> **Supported today:** Jira Cloud (issues), Bitbucket Cloud (commit links), Google Chat (messages, optional), Claude (Work Done summaries, optional).
 > **Planned:** other trackers such as ClickUp, plus GitHub and GitLab commit links. See [Roadmap](#roadmap).
 
 The tool never stages, commits, pushes, switches branches or starts a time tracker. It only reads your Git history and writes to the tracker and chat you configure.
@@ -46,7 +46,8 @@ task-create ──► Jira issue (from template) + local branch  feature/PROJ-12
                          │  git push
 task-report prepare ──► finds new pushed commits per open, assigned issue
                          │  asks: "PROJ-123 progress 0–100?"
-                         ├─► Jira: appends commit bullets under Work Done, dated
+                         ├─► optional: Claude summarizes the commits; you approve
+                         ├─► Jira: appends the lines under Work Done, dated
                          └─► queues a Chat message, sent after delay_minutes
                                         │
                      one-time scheduled task ──► task-report deliver
@@ -64,6 +65,7 @@ Each issue has a **reporting boundary**, the last commit already reported. `prep
   - `tzdata` on native Windows, for time zones (`python -m pip install tzdata`).
 - **A Jira Cloud account** with an API token.
 - **Optional:** a Google Workspace account and a Google Cloud project, if you want Chat messages.
+- **Optional:** the `anthropic` Python package and an Anthropic Console account, if you want [Claude summaries](#6-claude-summaries-optional) in Work Done.
 
 Supported platforms: **Linux** (Debian, Ubuntu and others with systemd), **WSL** on Windows, and **native Windows**.
 
@@ -85,6 +87,7 @@ cd ~/tools/worklog-relay
 2. Creates `.local/` with mode 700, for credentials and state.
 3. Creates `defaults.toml`, and `projects/NAME.toml` when you pass `--project NAME`, from the example files.
 4. Links `task-report` and `task-create` into `~/.local/bin`, or into the folder given with `--bin DIR`, and tells you if that folder isn't on your `PATH`.
+5. With `--summary`, installs the `anthropic` package for [Claude summaries](#6-claude-summaries-optional). On Windows the switch is `-Summary`.
 
 ### Windows (PowerShell)
 
@@ -214,6 +217,29 @@ Skip this section if you keep `chat_enabled = false`. In that case `prepare` onl
 
 `task-create` copies `templates/issue.json` into each new issue's description. It is an [Atlassian Document Format](https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/) document with level-2 headings **Problem**, **Requirements**, **Acceptance Criteria**, **Work Done** and **Verification**. Edit it freely, but keep a **Work Done** heading, or a bold `Work Done:` paragraph, because `prepare` writes there.
 
+### 6. Claude summaries (optional)
+
+By default Work Done gets one line per commit message. Commit messages are written for developers, so with Claude set up, `prepare` instead asks Claude for a short plain-language summary of each task's new commits, one to four lines about outcomes rather than implementation details:
+
+```
+Commit messages                                     Summary written to Work Done
+Add pytest fixtures for kafka consumer mocks   →    • Expanded automated test coverage for the live data pipeline
+Fix flaky test_reconnect timeout in ws handler      • Fixed an unreliable reconnection test
+```
+
+To turn it on:
+
+1. Install the SDK: `./install.sh --summary` (or `python3 -m pip install anthropic`).
+2. Sign in to the Claude API: `ant auth login` (the [Anthropic CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart); with Go installed, `go install github.com/anthropics/anthropic-cli/v2/cmd/ant@latest`), or set `ANTHROPIC_API_KEY`. Usage is billed to your Anthropic Console organization; a summary costs well under one cent.
+3. That's it. The `[summary]` settings default to `enabled = true` and `model = "claude-opus-5-5"`.
+
+How it behaves:
+
+- `prepare` shows each summary and asks: **Y**es (use it), **r**egenerate, or **c**ommit messages instead. `--yes` accepts without asking, and `--no-summary` skips Claude for one report. `enabled = false` turns it off.
+- When the SDK isn't installed or you aren't signed in, the commit messages are used, silently. When the API fails (network, rate limit), `prepare` says so and uses the commit messages, so a report is never blocked.
+- Only the task title and the one-line commit messages are sent to Anthropic's API, never code or diffs. Check that your employer allows this before turning it on.
+- The Chat message still lists every commit URL, and the hidden issue property still records the commits, so nothing is reported twice and `undo` removes exactly the summary lines.
+
 ## Commit message convention
 
 Every commit on a task branch must have this subject:
@@ -285,6 +311,8 @@ task-report prepare --progress PROJ-123=100 --progress PROJ-140=40
 task-report prepare --delay 5                           # send in 5 minutes instead of delay_minutes
 task-report prepare --date 01-12-2026                   # date the report other than the previous workday
 task-report prepare --max-commits 20                    # report only the oldest 20 commits per issue
+task-report prepare --yes                               # accept Claude's summaries without asking
+task-report prepare --no-summary                        # one Work Done line per commit message this time
 ```
 
 **The first report on a branch.** When an issue has no binding yet, its boundary is the last commit recorded in the issue's hidden `worklog-relay` property (or, for issues reported by older versions, the last commit linked in Work Done). If there is none, the boundary is the current branch tip: `prepare` prints `baseline recorded; waiting for a task commit`, and only later commits are reported. To report commits that already exist, set the boundary yourself:
@@ -317,7 +345,7 @@ The next report starts **after** `abc1234`. Use `bind` without `--from` for a re
 
 | Command | Meaning |
 |---|---|
-| `prepare [--progress KEY=P ...] [--date DD-MM-YYYY] [--delay MIN] [--max-commits N]` | Build a report, write Jira, and queue or perform delivery. |
+| `prepare [--progress KEY=P ...] [--date DD-MM-YYYY] [--delay MIN] [--max-commits N] [--yes] [--no-summary]` | Build a report, write Jira, and queue or perform delivery. |
 | `list` | Show reports: `ID  status  send-time  space`. Outside a project repository it lists every project. `OVERDUE` marks a report that should have been sent, with its last error. |
 | `preview ID` | Print the message text of a report. |
 | `cancel ID` | Stop an unsent report (`writing`, `queued` or `sending`). Jira bullets and boundaries stay as they are. |
@@ -342,7 +370,7 @@ Work Done:
     • Handle empty version strings
 ```
 
-- Each bullet is the commit description as plain text, so the description stays readable. The commits themselves are linked in the Chat message, and in Jira's Development panel if your code host is connected to Jira.
+- Each bullet is the commit description as plain text, or a plain-language summary of the day's commits when [Claude summaries](#6-claude-summaries-optional) are set up. The commits themselves are linked in the Chat message, and in Jira's Development panel if your code host is connected to Jira.
 - The date is the **previous workday**: the last day in `workdays` before today, in your `timezone`. With the default Sunday-to-Thursday week, a report prepared on Sunday, Friday or Saturday is dated Thursday, and one prepared on Monday is dated Sunday. `--date` overrides it.
 - Bullets for a date that is already present join its list. A new date goes at the end of the section.
 - Level-3 headings like `02-12-2026` are also recognized as dates, so older hand-written sections keep working.
@@ -410,6 +438,8 @@ One install serves any number of repositories. Add a `projects/NAME.toml` for ea
 
 | Message or symptom | Fix |
 |---|---|
+| No summary is offered | The `anthropic` package isn't installed, or you aren't signed in: run `ant auth status`, then `ant auth login`. Check that `[summary] enabled` isn't `false`. |
+| `no summary (…)`, then commit messages are used | The Claude API call failed: network, rate limit, credits, or an unknown `[summary] model`. The report goes ahead with the commit messages. |
 | `Unknown project` or no project detected | Run from inside the repository, or pass `--project NAME` after the subcommand. Check that `repo` is the repository's top-level path. |
 | `reconcile malformed commit <sha>` | A commit on your branch, not on the remote base branch and not naming another issue, doesn't follow the convention. Reword it, or `bind --from` past it. If it's a colleague's commit that came from the base branch, run `git fetch` so the remote base branch includes it. |
 | `push commit <sha> before reporting` | Push the branch to `remote`. |
@@ -431,6 +461,7 @@ One install serves any number of repositories. Add a `projects/NAME.toml` for ea
 - `.gitignore` excludes `.local/`, `defaults.toml` and `projects/*.toml`. Never commit them.
 - The only Google scope requested is `chat.messages.create`. The tool can post messages as you, but can't read them.
 - The Google sign-in uses the desktop loopback flow with PKCE and a random state value.
+- With Claude summaries on, each task's title and one-line commit messages are sent to Anthropic's API; code and diffs never are. The Claude sign-in is kept by the Anthropic CLI under `~/.config/anthropic/`, not in this folder.
 - One global lock file prevents two runs, such as a scheduled `deliver` and your `prepare`, from changing state at the same time. The lock is released while `prepare` waits for your input.
 
 ## Development
@@ -445,6 +476,7 @@ The tests run offline. They use fake Jira and Chat services, real temporary Git 
 |---|---|
 | `lib/tasks.py` | Commands, state, Git and the Work Done document editing. |
 | `lib/integrations.py` | Jira REST client, Google OAuth and Chat delivery. |
+| `lib/summary.py` | Optional Claude summaries for Work Done. |
 | `lib/scheduler.py` | One-time wake-ups for WSL, Windows and systemd. |
 | `task-report`, `task-create`, `*.cmd` | Thin launchers for POSIX shells and Windows. |
 | `install.sh`, `install.ps1` | Setup scripts for Linux/WSL and Windows. |

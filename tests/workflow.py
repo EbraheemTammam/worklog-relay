@@ -12,7 +12,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import integrations
+import summary
 import tasks
+
+REAL_SUMMARIZE = summary.summarize  # setUp replaces it, so tests stay offline
 
 
 class FakeJira:
@@ -133,6 +136,8 @@ class Workflow(unittest.TestCase):
         )
         self.clock = stack(patch.object(tasks.time, "time", return_value=1000))
         self.wakeups = stack(patch.object(tasks.scheduler, "schedule"))
+        # Offline: Claude counts as not configured unless a test fakes it.
+        stack(patch.object(tasks.summary, "summarize", side_effect=tasks.summary.NotConfigured("offline")))
         self.unwakes = stack(patch.object(tasks.scheduler, "unschedule"))
 
     def managed(self, manager):
@@ -331,6 +336,72 @@ class Workflow(unittest.TestCase):
         r = self.report(50)
         self.assertEqual([c["sha"] for c in r["rows"][0]["commits"]], [newer])
         self.assertEqual(len(self.bullets()), 2)
+
+    def summarized(self, *outcomes, answers=("y",), **flags):
+        """Prepare a 40% report with Claude returning `outcomes` in turn."""
+        calls = []
+
+        def fake(title, messages, model):
+            calls.append((title, messages, model))
+            outcome = outcomes[len(calls) - 1]
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with patch.object(tasks.summary, "summarize", side_effect=fake), \
+                patch("builtins.input", side_effect=list(answers)):
+            self.app.prepare(argparse.Namespace(progress=["PROJ-1=40"], max_commits=None, **flags))
+        return calls, list(self.app.s["reports"].values())[-1]
+
+    def test_summary_replaces_commit_lines(self):
+        self.create()
+        self.push()
+        self.push()
+        calls, r = self.summarized(["Kept your notes safe during updates"])
+        self.assertEqual(calls, [("Test", ["Preserve human notes"] * 2, "claude-opus-5-5")])
+        self.assertEqual(self.bullets(), ["Kept your notes safe during updates"])
+        self.assertEqual(len(self.recorded()), 2)
+        self.assertIn("commits:\n- ", r["text"])  # Chat still lists the commit URLs
+        self.app.undo(r, confirm=False)
+        self.assertEqual(self.bullets(), [])
+
+    def test_summary_regenerate_or_decline(self):
+        self.create()
+        self.push()
+        calls, r = self.summarized(["First try"], ["Second try"], answers=("r", "c"))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.bullets(), ["Preserve human notes"])  # declined: commit messages
+
+    def test_summary_falls_back_to_commit_messages(self):
+        self.create()
+        self.push()
+        # Claude isn't set up: the commit messages are used, without asking.
+        self.summarized(tasks.summary.NotConfigured("no key"), answers=())
+        self.assertEqual(self.bullets(), ["Preserve human notes"])
+        self.push()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.summarized(RuntimeError("can't reach the Anthropic API"), answers=())
+        self.assertIn("no summary (can't reach the Anthropic API)", out.getvalue())
+        self.assertEqual(self.bullets(), ["Preserve human notes"] * 2)
+
+    def test_summary_options(self):
+        self.create()
+        self.push()
+        calls, _ = self.summarized(answers=(), no_summary=True)
+        self.assertEqual(calls, [])
+        self.push()
+        calls, _ = self.summarized(["Done"], answers=(), yes=True)  # accepted without asking
+        self.assertEqual(self.bullets(), ["Preserve human notes", "Done"])
+        self.app.c["summary"] = {"enabled": False}
+        self.push()
+        calls, _ = self.summarized(answers=())
+        self.assertEqual(calls, [])
+
+    def test_summary_module_without_sdk(self):
+        with patch.dict(sys.modules, {"anthropic": None}):
+            with self.assertRaises(summary.NotConfigured):
+                REAL_SUMMARIZE("Task", ["x"])
 
     def test_state(self):
         self.create()

@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import scheduler
+import summary
 from integrations import Jira, authorize, deliver_chat, unique
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -597,6 +598,38 @@ class App:
                 return git("rev-parse", ref + "^{commit}")
         raise ValueError(f"Base branch {branch} exists neither on {remote} nor locally. Check base_branch.")
 
+    def summarize(self, rows, args):
+        """Give each row the Work Done lines to write: a plain-language summary by Claude
+        when it's configured, otherwise one line per commit message."""
+        setting = self.c.get("summary", {})
+        if getattr(args, "no_summary", False) or setting.get("enabled", True) is False:
+            return
+        model = setting.get("model", summary.DEFAULT_MODEL)
+        for row in rows:
+            if not row["commits"]:
+                continue
+            messages = [c["summary"] for c in row["commits"]]
+            while True:
+                try:
+                    lines = summary.summarize(row["title"], messages, model)
+                except summary.NotConfigured:
+                    return  # Claude isn't set up: keep the commit messages, quietly
+                except RuntimeError as e:
+                    print(f"{row['key']}: no summary ({e}); using the commit messages.")
+                    break
+                print(f"\n{row['key']} summary for Work Done:\n" + "\n".join("  • " + line for line in lines))
+                if getattr(args, "yes", False):
+                    row["lines"] = lines
+                    break
+                answer = self.prompt_percent(
+                    "Use it? [Y]es, [r]egenerate, [c]ommit messages instead: "
+                ).lower()
+                if answer in ("", "y", "yes"):
+                    row["lines"] = lines
+                    break
+                if answer in ("c", "commit", "commits"):
+                    break
+
     def submit_issue(self, fields):
         """Create the issue. Some projects keep Reporter off the create screen; Jira then
         makes the API token's account the Reporter, which is fine when that is the
@@ -779,6 +812,7 @@ class App:
                 {
                     "key": key,
                     "id": hit["id"],
+                    "title": hit["fields"]["summary"],
                     "head": head,
                     "commits": commits,
                     "percent": value,
@@ -799,6 +833,7 @@ class App:
         if not rows:
             print("No updates to schedule.")
             return
+        self.summarize(rows, args)
         day = report_day(getattr(args, "date", None), c["timezone"], c["workdays"])
         msg = render(day, rows)
         size = len(msg.encode("utf-8"))
@@ -882,13 +917,19 @@ class App:
             c for c in row["commits"]
             if commit_sha(c) not in done and c["url"] not in done
         ]
+        # A Claude summary replaces the per-commit lines when every commit is still new.
+        lines = row.get("lines") if commits and len(commits) == len(row["commits"]) else None
+        lines = lines or [c["summary"] for c in commits]
         if entry is None:
-            entry = {"id": r["id"], "day": day, "commits": [commit_sha(c) for c in commits], "written": False}
+            entry = {"id": r["id"], "day": day, "commits": [commit_sha(c) for c in commits],
+                     "lines": lines, "written": False}
             record["reports"].append(entry)
             self.jira.set_property(row["id"], PROPERTY, record)
-        elif collections.Counter(c["summary"] for c in commits) <= collections.Counter(day_texts(doc, day)):
-            commits = []  # an earlier attempt already wrote them
-        if append_bullets(doc, commits, day):
+        elif collections.Counter(entry.get("lines", lines)) <= collections.Counter(day_texts(doc, day)):
+            lines = []  # an earlier attempt already wrote them
+        else:
+            lines = entry.get("lines", lines)
+        if append_bullets(doc, [{"summary": line} for line in lines], day):
             self.jira.api("/rest/api/3/issue/" + row["id"], {"fields": {"description": doc}}, "PUT")
         entry["written"] = True
         self.jira.set_property(row["id"], PROPERTY, record)
@@ -965,7 +1006,7 @@ class App:
                 doc = copy.deepcopy(issue["fields"]["description"])
                 if entry:
                     shas = set(entry["commits"])
-                    texts = [c["summary"] for c in row["commits"] if commit_sha(c) in shas]
+                    texts = entry.get("lines") or [c["summary"] for c in row["commits"] if commit_sha(c) in shas]
                     changed = doc and remove_bullets(doc, day=entry["day"], texts=texts)
                 else:  # reports from before the issue property: bullets link their commits
                     changed = doc and remove_bullets(doc, {c["url"] for c in row["commits"]})
@@ -1184,7 +1225,17 @@ def main():
         "--delay",
         type=int,
         metavar="MINUTES",
-        help="Minutes before the Chat message is sent (default: delay_minutes in config.json, else 30)",
+        help="Minutes before the Chat message is sent (default: delay_minutes in the settings, else 30)",
+    )
+    prepare.add_argument(
+        "--no-summary",
+        action="store_true",
+        help="Write one Work Done line per commit message, without a Claude summary",
+    )
+    prepare.add_argument(
+        "--yes",
+        action="store_true",
+        help="Accept the Claude summary without asking",
     )
     undo = sub.add_parser("undo", help="Reverse the most recent report (or REPORT_ID)")
     undo.add_argument("id", nargs="?")

@@ -1,14 +1,16 @@
 <#
 Set up worklog-relay on native Windows. Safe to run again: it never overwrites settings.
 
-  powershell -ExecutionPolicy Bypass -File install.ps1 [-Project NAME] [-NoPath]
+  powershell -ExecutionPolicy Bypass -File install.ps1 [-Project NAME] [-NoPath] [-Summary]
 
   -Project NAME   also create projects\NAME.toml from the example
   -NoPath         don't add this folder to your user PATH
+  -Summary        install the anthropic package for Claude-written Work Done summaries
 #>
 param(
     [string]$Project = "",
-    [switch]$NoPath
+    [switch]$NoPath,
+    [switch]$Summary
 )
 $ErrorActionPreference = "Stop"
 $Root = $PSScriptRoot
@@ -32,6 +34,7 @@ Step "Python $version, $(git --version)"
 
 $packages = @("tzdata")
 if ([version]$version -lt [version]"3.11") { $packages += "tomli" }
+if ($Summary) { $packages += "anthropic" }
 Step "Installing $($packages -join ', ')"
 & python -m pip install --user --quiet @packages
 if ($LASTEXITCODE -ne 0) { Fail "Could not install $($packages -join ', '). Run: python -m pip install $($packages -join ' ')" }
@@ -69,5 +72,6 @@ Done. Next steps (details in README.md, "Configuration"):
   2. Create projects\NAME.toml: install.ps1 -Project NAME, then set repo, project key and the rest.
   3. Create .local\jira.json with your Jira email and API token.
   4. Optional, Google Chat: save the OAuth client as .local\google.json and run: task-report authorize
+  4b. Optional, Claude summaries: run with -Summary, then sign in: ant auth login (or set ANTHROPIC_API_KEY)
   5. Check the setup offline: python tests\workflow.py
 "@
