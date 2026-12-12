@@ -30,6 +30,10 @@ EXECUTABLES = {
 AGENTS = tuple(EXECUTABLES) + ("command",)
 DEFAULT_MAX_LINES = 10
 DEFAULT_TIMEOUT = 90  # seconds per attempt
+# Reasoning effort. A short summary needs little thinking, and coding setups often default
+# to high effort, which makes a summary take minutes. "default" keeps the agent's own.
+EFFORTS = ("default", "low", "medium", "high")
+DEFAULT_EFFORT = "low"
 MIN_TIMEOUT, MAX_TIMEOUT = 10, 600
 
 SYSTEM = """You write the "Work Done" notes on a Jira task for project managers and teammates \
@@ -78,17 +82,20 @@ def candidates(agents):
 
 
 def summarize(title, messages, max_lines=DEFAULT_MAX_LINES, agents=("auto",), models=None,
-              timeout=DEFAULT_TIMEOUT, command=None, failed=None, notify=None):
+              timeout=DEFAULT_TIMEOUT, command=None, failed=None, notify=None,
+              effort=DEFAULT_EFFORT):
     """Return at most `max_lines` summary lines for one task's commits.
 
     `agents` are tried in order; `auto` means every installed preset. `failed` is a set that
     collects agents that failed, which are skipped on later calls with the same set.
-    `notify(agent)` is called before each attempt. Raises NotConfigured when `auto` found
+    `notify(agent)` is called before each attempt. `effort` is the reasoning effort for the
+    agents that take one (claude, codex, copilot); "default" leaves the agent's own setting. Raises NotConfigured when `auto` found
     nothing installed and nothing else was configured, or RuntimeError when all failed.
     """
     system = SYSTEM.format(max_lines=max_lines)
     task = "Task: " + title + "\n\nCommit messages:\n" + "\n".join("- " + m for m in messages)
     models = models or {}
+    effort = None if effort in (None, "default") else effort
     failed = set() if failed is None else failed
     failures = []
     for agent in candidates(agents):
@@ -114,7 +121,7 @@ def summarize(title, messages, max_lines=DEFAULT_MAX_LINES, agents=("auto",), mo
                 if agent == "command":
                     lines = _command([exe] + list(command[1:]), system, task, work, timeout)
                 else:
-                    lines = RUNNERS[agent](exe, system, task, models.get(agent), work, timeout)
+                    lines = RUNNERS[agent](exe, system, task, models.get(agent), effort, work, timeout)
         except AgentFailed as e:
             failures.append(f"{agent}: {e}")
             failed.add(agent)
@@ -202,7 +209,7 @@ def _json_output(result):
     return data
 
 
-def _claude(exe, system, task, model, work, timeout):
+def _claude(exe, system, task, model, effort, work, timeout):
     command = [
         exe, "-p",
         "--output-format", "json",
@@ -211,7 +218,7 @@ def _claude(exe, system, task, model, work, timeout):
         "--tools", "",
         "--strict-mcp-config",
         "--no-session-persistence",
-    ] + (["--model", model] if model else [])
+    ] + (["--model", model] if model else []) + (["--effort", effort] if effort else [])
     # Claude Code retries failed API calls with growing pauses; with an ended plan or a usage
     # limit that turns into minutes of waiting. One retry is enough for a summary.
     env = dict(os.environ, CLAUDE_CODE_MAX_RETRIES="1")
@@ -228,7 +235,7 @@ def _claude(exe, system, task, model, work, timeout):
     return _lines_from_text(data.get("result", ""))
 
 
-def _codex(exe, system, task, model, work, timeout):
+def _codex(exe, system, task, model, effort, work, timeout):
     schema = os.path.join(work, "schema.json")
     answer = os.path.join(work, "answer.json")
     with open(schema, "w") as f:
@@ -236,10 +243,14 @@ def _codex(exe, system, task, model, work, timeout):
     command = [
         exe, "exec",
         "--skip-git-repo-check",
+        "--ephemeral",                # no session files to write
         "--sandbox", "read-only",
         "--output-schema", schema,
         "--output-last-message", answer,
-    ] + (["--model", model] if model else []) + [system + "\n\n" + task]
+    ] + (["--model", model] if model else [])
+    # `-c model_reasoning_effort=...` is the documented per-run override; there is no flag.
+    command += ["-c", f'model_reasoning_effort="{effort}"'] if effort else []
+    command += [system + "\n\n" + task]
     result = _run(command, work, timeout)
     if result.returncode:
         raise AgentFailed(_short(result.stderr or result.stdout))
@@ -250,7 +261,7 @@ def _codex(exe, system, task, model, work, timeout):
         raise AgentFailed("no answer file") from None
 
 
-def _gemini(exe, system, task, model, work, timeout):
+def _gemini(exe, system, task, model, effort, work, timeout):
     command = [exe, "-p", system + "\n\n" + task, "--output-format", "json"]
     command += ["--model", model] if model else []
     data = _json_output(_run(command, work, timeout))
@@ -259,20 +270,20 @@ def _gemini(exe, system, task, model, work, timeout):
     return _lines_from_text(data.get("response", ""))
 
 
-def _copilot(exe, system, task, model, work, timeout):
+def _copilot(exe, system, task, model, effort, work, timeout):
     command = [
         exe, "-p", system + "\n\n" + task,
         "--silent", "--no-color",
         "--no-custom-instructions",
         "--disable-builtin-mcps",
-    ] + (["--model", model] if model else [])
+    ] + (["--model", model] if model else []) + (["--reasoning-effort", effort] if effort else [])
     result = _run(command, work, timeout)
     if result.returncode:
         raise AgentFailed(_short(result.stderr or result.stdout))
     return _lines_from_text(result.stdout)
 
 
-def _cursor(exe, system, task, model, work, timeout):
+def _cursor(exe, system, task, model, effort, work, timeout):
     command = [exe, "-p", "--output-format", "json"]
     command += (["--model", model] if model else []) + [system + "\n\n" + task]
     data = _json_output(_run(command, work, timeout))
@@ -281,7 +292,7 @@ def _cursor(exe, system, task, model, work, timeout):
     return _lines_from_text(data.get("result", ""))
 
 
-def _opencode(exe, system, task, model, work, timeout):
+def _opencode(exe, system, task, model, effort, work, timeout):
     command = [exe, "run"] + (["--model", model] if model else []) + [system + "\n\n" + task]
     result = _run(command, work, timeout)
     if result.returncode:

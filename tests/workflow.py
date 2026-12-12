@@ -362,8 +362,8 @@ class Workflow(unittest.TestCase):
         calls, r = self.summarized(["Kept your notes safe during updates"])
         (call,) = calls
         self.assertEqual((call["title"], call["messages"]), ("Test", ["Preserve human notes"] * 2))
-        self.assertEqual((call["max_lines"], call["agents"], call["models"], call["timeout"]),
-                         (10, ["auto"], {}, tasks.summary.DEFAULT_TIMEOUT))
+        self.assertEqual((call["max_lines"], call["agents"], call["models"], call["timeout"], call["effort"]),
+                         (10, ["auto"], {}, tasks.summary.DEFAULT_TIMEOUT, "low"))
         self.assertEqual(self.bullets(), ["Kept your notes safe during updates"])
         self.assertEqual(len(self.recorded()), 2)
         self.assertIn("commits:\n- ", r["text"])  # Chat still lists the commit URLs
@@ -409,9 +409,9 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.bullets(), ["Preserve human notes", "Done"])
         # --agent, --model and --agent-timeout override the settings, without fallback.
         self.push()
-        calls, _ = self.summarized(["Over"], agent="copilot", model="m3", agent_timeout=15)
-        self.assertEqual((calls[0]["agents"], calls[0]["models"]["copilot"], calls[0]["timeout"]),
-                         (["copilot"], "m3", 15))
+        calls, _ = self.summarized(["Over"], agent="copilot", model="m3", agent_timeout=15, effort="high")
+        self.assertEqual((calls[0]["agents"], calls[0]["models"]["copilot"], calls[0]["timeout"], calls[0]["effort"]),
+                         (["copilot"], "m3", 15, "high"))
         self.push()
         calls, _ = self.summarized(answers=(), agent="none")
         self.assertEqual(calls, [])
@@ -444,6 +444,7 @@ class Workflow(unittest.TestCase):
         bad += [{"agent": v} for v in ("gpt", 3)]
         bad += [{"fallback": v} for v in ("codex", ["nope"])]
         bad += [{"timeout": v} for v in (5, 601, "60")]
+        bad += [{"effort": v} for v in ("extreme", 1)]
         bad += [{"agent": "command"}, {"command": "my-agent"}, {"model": "m"}, {"claude_model": 1}]
         for setting in bad:
             project = tasks.read(tasks.ROOT / "projects/test.json")
@@ -451,7 +452,7 @@ class Workflow(unittest.TestCase):
             tasks.write(tasks.ROOT / "projects/test.json", project)
             with self.assertRaises(ValueError, msg=setting):
                 tasks.load_config("test")
-        project["summary"] = {"agent": "command", "command": ["my-agent", "-q"], "timeout": 600}
+        project["summary"] = {"agent": "command", "command": ["my-agent", "-q"], "timeout": 600, "effort": "default"}
         tasks.write(tasks.ROOT / "projects/test.json", project)
         tasks.load_config("test")
 
@@ -953,6 +954,22 @@ class Agents(unittest.TestCase):
         self.assertIn("-p", argv)
         self.assertEqual(argv[argv.index("--tools") + 1], "")
         self.assertEqual(argv[argv.index("--model") + 1], "opus")
+        self.assertEqual(argv[argv.index("--effort") + 1], "low")
+
+    def test_effort(self):
+        self.claude_ok(["Done"])
+        self.codex_ok(["Done"])
+        self.agent("copilot", "print(json.dumps({'lines': ['Done']}))\n")
+        for agent in ("claude", "codex", "copilot"):
+            REAL_SUMMARIZE("Task", ["x"], agents=[agent], effort="high")
+            REAL_SUMMARIZE("Task", ["x"], agents=[agent], effort="default")
+        high = self.calls()[0::2]
+        own = self.calls()[1::2]
+        self.assertEqual(high[0][high[0].index("--effort") + 1], "high")
+        self.assertIn('model_reasoning_effort="high"', high[1])
+        self.assertEqual(high[2][high[2].index("--reasoning-effort") + 1], "high")
+        for argv in own:  # "default" passes nothing: the agent's own setting applies
+            self.assertFalse({"--effort", "-c", "--reasoning-effort"} & set(argv), argv)
 
     def test_claude_retries_capped(self):
         self.agent("claude", "sys.stdin.read()\nprint(json.dumps({'subtype': 'success', 'is_error': False, "
@@ -968,6 +985,8 @@ class Agents(unittest.TestCase):
         argv = self.calls()[1]
         self.assertEqual(argv[1], "exec")
         self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
+        self.assertIn("--ephemeral", argv)
+        self.assertEqual(argv[argv.index("-c") + 1], 'model_reasoning_effort="low"')  # low by default
         # The failed agent isn't asked again in the same run.
         self.assertEqual(failed, {"claude"})
         REAL_SUMMARIZE("Task", ["x"], failed=failed)

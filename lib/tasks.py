@@ -438,9 +438,10 @@ def detect_project():
     return matches[0] if len(matches) == 1 else None
 
 
-def summary_plan(setting, agent=None, model=None, timeout=None):
+def summary_plan(setting, agent=None, model=None, timeout=None, effort=None):
     """Resolve the [summary] settings and prepare's overrides into
-    (agents to try, models per agent, seconds per attempt), or None when summaries are off.
+    (agents to try, models per agent, seconds per attempt, reasoning effort), or None when
+    summaries are off.
 
     `agent` is the main agent: auto (the default) tries every installed preset in order;
     `fallback` lists agents tried after it fails. `model` applies to the main agent and
@@ -486,6 +487,10 @@ def summary_plan(setting, agent=None, model=None, timeout=None):
         raise ValueError(
             f"The summary timeout must be a whole number of seconds from {summary.MIN_TIMEOUT} to {summary.MAX_TIMEOUT}."
         )
+    if effort is None:
+        effort = setting.get("effort", summary.DEFAULT_EFFORT)
+    if effort not in summary.EFFORTS:
+        raise ValueError("The summary effort must be one of: " + ", ".join(summary.EFFORTS) + ".")
     command = setting.get("command")
     if command is not None and (
         not isinstance(command, list) or not command or not all(isinstance(x, str) and x for x in command)
@@ -493,7 +498,7 @@ def summary_plan(setting, agent=None, model=None, timeout=None):
         raise ValueError('[summary] command must be a list such as ["my-agent", "--quiet"].')
     if "command" in agents and not command:
         raise ValueError('The command agent needs [summary] command, such as ["my-agent", "--quiet"].')
-    return agents, models, timeout
+    return agents, models, timeout, effort
 
 
 def load_config(name):
@@ -670,11 +675,12 @@ class App:
         if getattr(args, "no_summary", False):
             return
         plan = summary_plan(
-            setting, getattr(args, "agent", None), getattr(args, "model", None), getattr(args, "agent_timeout", None)
+            setting, getattr(args, "agent", None), getattr(args, "model", None),
+            getattr(args, "agent_timeout", None), getattr(args, "effort", None),
         )
         if plan is None:
             return
-        agents, models, timeout = plan
+        agents, models, timeout, effort = plan
         max_lines = setting.get("max_lines", summary.DEFAULT_MAX_LINES)
         failed = set()  # an agent that failed once isn't asked again in this run
         for row in rows:
@@ -682,14 +688,16 @@ class App:
                 continue
             messages = [c["summary"] for c in row["commits"]]
             while True:
+                used = []
+                started = time.monotonic()
                 try:
                     lines = summary.summarize(
                         row["title"], messages, max_lines=max_lines, agents=agents, models=models,
-                        timeout=timeout, command=setting.get("command"), failed=failed,
-                        notify=lambda agent, key=row["key"]: print(
+                        timeout=timeout, command=setting.get("command"), failed=failed, effort=effort,
+                        notify=lambda agent, key=row["key"]: (used.append(agent), print(
                             f"{key}: writing the summary with {agent} (up to {timeout}s; Ctrl+C skips)...",
                             flush=True,
-                        ),
+                        )),
                     )
                 except summary.NotConfigured:
                     return  # no coding agent installed: keep the commit messages, quietly
@@ -699,7 +707,8 @@ class App:
                 except KeyboardInterrupt:
                     print("\nSummary skipped; using the commit messages for the remaining tasks.")
                     return
-                print(f"\n{row['key']} summary for Work Done:\n" + "\n".join("  • " + line for line in lines))
+                took = f" ({used[-1]}, {time.monotonic() - started:.0f}s)" if used else ""
+                print(f"\n{row['key']} summary for Work Done{took}:\n" + "\n".join("  • " + line for line in lines))
                 if getattr(args, "yes", False):
                     row["lines"] = lines
                     break
@@ -756,8 +765,8 @@ class App:
             self.c.get("summary", {}).get("agent", "auto") == "auto"
         ):
             raise ValueError("--model needs --agent, or a specific [summary] agent in the settings.")
-        summary_plan(self.c.get("summary", {}), getattr(args, "agent", None),
-                     getattr(args, "model", None), getattr(args, "agent_timeout", None))
+        summary_plan(self.c.get("summary", {}), getattr(args, "agent", None), getattr(args, "model", None),
+                     getattr(args, "agent_timeout", None), getattr(args, "effort", None))
         delay = delay_minutes(
             args.delay if getattr(args, "delay", None) is not None
             else self.c.get("delay_minutes", 30)
@@ -1332,6 +1341,12 @@ def main():
         "(default: [summary] agent in the settings, else auto)",
     )
     prepare.add_argument("--model", help="Model for that agent (default: the agent's own)")
+    prepare.add_argument(
+        "--effort",
+        choices=summary.EFFORTS,
+        help=f"Reasoning effort for the summary (default: [summary] effort, else {summary.DEFAULT_EFFORT}; "
+        "default keeps the agent's own)",
+    )
     prepare.add_argument(
         "--agent-timeout",
         type=int,

@@ -232,7 +232,7 @@ The summary is written by a coding agent CLI already on your machine, with the a
 | `agent` | CLI | Runs |
 |---|---|---|
 | `claude` | [Claude Code](https://docs.claude.com/en/docs/claude-code) | `claude -p` with JSON-schema output, no tools, no MCP servers, no saved session |
-| `codex` | [Codex](https://developers.openai.com/codex/cli) | `codex exec` in a read-only sandbox with an output schema |
+| `codex` | [Codex](https://developers.openai.com/codex/cli) | `codex exec --ephemeral` in a read-only sandbox with an output schema |
 | `gemini` | [Gemini CLI](https://www.geminicli.com/docs/cli/headless) | `gemini -p … --output-format json` |
 | `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot) | `copilot -p … --silent`, without custom instructions or built-in MCP servers |
 | `cursor` | [Cursor CLI](https://cursor.com/docs/cli/headless) | `cursor-agent -p --output-format json` |
@@ -249,12 +249,13 @@ The summary is written by a coding agent CLI already on your machine, with the a
    fallback = ["claude"]      # tried in order if it fails; default none
    model = "<model name>"     # model for that agent; default is the agent's own
    gemini_model = "…"         # per-agent models: claude_model, codex_model, gemini_model, …
+   effort = "low"             # reasoning effort: low, medium, high, or default (the agent's own)
    timeout = 90               # seconds per summary, 10-600
    max_lines = 10             # a ceiling, 1-50
    # command = ["my-agent", "--quiet"]   # for agent = "command"
    ```
 
-3. Override for one run: `--agent NAME` (only that agent, no fallback; `--agent none` skips the summary), `--model NAME` and `--agent-timeout SECONDS`.
+3. Override for one run: `--agent NAME` (only that agent, no fallback; `--agent none` skips the summary), `--model NAME`, `--effort LEVEL` and `--agent-timeout SECONDS`.
 
 `max_lines` is a ceiling: fewer lines are written when there is less to say, and only the first `max_lines` are kept if there are more. Every agent runs in an empty temporary folder, so it has nothing to read.
 
@@ -262,6 +263,8 @@ How it behaves:
 
 - `prepare` prints which agent is writing, then shows each summary and asks: **Y**es (use it), **r**egenerate, or **c**ommit messages instead. `--yes` accepts without asking, and `--no-summary` skips the summary for one report. `enabled = false` turns it off.
 - With `auto` and nothing installed, the commit messages are used, silently. An agent you picked that isn't installed is reported.
+- Summaries run at **low reasoning effort** by default (`--effort low` for Claude Code, `model_reasoning_effort="low"` for Codex, `--reasoning-effort low` for Copilot). Coding setups often default to high effort, which can make a ten-line summary take minutes. `effort = "default"` keeps the agent's own setting; the other agents have no effort option and ignore it.
+- `prepare` shows which agent wrote each summary and how long it took.
 - A slow or broken agent never holds a report up for long. Each attempt is stopped after `timeout` seconds, together with anything the agent started. Claude Code is limited to one retry, so an ended subscription or a usage limit fails in seconds instead of retrying for minutes. An agent that failed is not asked again in the same run, and when every agent failed, the remaining tasks use their commit messages straight away. **Ctrl+C** while it waits skips the summaries for that run.
 - Only the task title and the one-line commit messages are sent to the agent's provider, never code or diffs. Check that your employer allows this.
 - The Chat message still lists every commit URL, and the hidden issue property still records the commits, so nothing is reported twice and `undo` removes exactly the summary lines.
@@ -372,7 +375,7 @@ The next report starts **after** `abc1234`. Use `bind` without `--from` for a re
 
 | Command | Meaning |
 |---|---|
-| `prepare [--progress KEY=P ...] [--date DD-MM-YYYY] [--delay MIN] [--max-commits N] [--yes] [--no-summary] [--agent NAME] [--model NAME] [--agent-timeout SECONDS]` | Build a report, write Jira, and queue or perform delivery. |
+| `prepare [--progress KEY=P ...] [--date DD-MM-YYYY] [--delay MIN] [--max-commits N] [--yes] [--no-summary] [--agent NAME] [--model NAME] [--effort LEVEL] [--agent-timeout SECONDS]` | Build a report, write Jira, and queue or perform delivery. |
 | `list` | Show reports: `ID  status  send-time  space`. Outside a project repository it lists every project. `OVERDUE` marks a report that should have been sent, with its last error. |
 | `preview ID` | Print the message text of a report. |
 | `cancel ID` | Stop an unsent report (`writing`, `queued` or `sending`). Jira bullets and boundaries stay as they are. |
@@ -467,7 +470,7 @@ One install serves any number of repositories. Add a `projects/NAME.toml` for ea
 |---|---|
 | No summary is offered | With `agent = "auto"`, no supported agent CLI is on the `PATH` of the shell running `prepare`; or `[summary] enabled` is `false`. |
 | `no summary (…)`, then commit messages are used | Every agent tried failed; the message names each one's error: not signed in, an ended subscription or usage limit, not installed, `no answer within N seconds`, or an unknown model. The report goes ahead with the commit messages. Pick another agent with `--agent`, or raise `timeout`. |
-| `prepare` waits long at `writing the summary with …` | It stops after `[summary] timeout` seconds (90 by default). Press **Ctrl+C** to skip the summaries at once, or lower `timeout`. |
+| `prepare` waits long at `writing the summary with …` | Check that `[summary] effort` is `low` (the default); `high` or `default` with a high-effort agent setup is slow. It stops after `[summary] timeout` seconds (90 by default). Press **Ctrl+C** to skip the summaries at once. |
 | `Unknown project` or no project detected | Run from inside the repository, or pass `--project NAME` after the subcommand. Check that `repo` is the repository's top-level path. |
 | `reconcile malformed commit <sha>` | A commit on your branch, not on the remote base branch and not naming another issue, doesn't follow the convention. Reword it, or `bind --from` past it. If it's a colleague's commit that came from the base branch, run `git fetch` so the remote base branch includes it. |
 | `push commit <sha> before reporting` | Push the branch to `remote`. |

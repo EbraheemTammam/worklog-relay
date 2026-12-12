@@ -24,7 +24,7 @@ scheduler = "auto"
 # message, written by a coding agent CLI already on this machine, with the account
 # it is signed in with (no API key, no separate billing). With no agent installed,
 # the commit messages are written as before. The task title and commit messages
-# are sent to that agent's provider. prepare --agent/--model/--agent-timeout
+# are sent to that agent's provider. prepare --agent/--model/--effort/--agent-timeout
 # override these for one run.
 enabled = true
 # Which agent writes it:
@@ -38,6 +38,9 @@ agent = "auto"
 fallback = []                      # agents to try, in order, if that one fails
 # model = "sonnet"                 # model for that agent; default is the agent's own
 # codex_model = "<model name>"     # per-agent models, also claude_model, gemini_model...
+effort = "low"                     # reasoning effort: low, medium, high, or default
+                                   # (the agent's own; high makes summaries slow).
+                                   # Used by claude, codex and copilot.
 timeout = 90                       # seconds to wait per summary (10-600)
 max_lines = 10                     # most lines per task (1-50); fewer when there is less to say
 # Used with agent = "command": gets the prompt on stdin and prints either
