@@ -35,9 +35,9 @@ if ([version]$version -lt [version]"3.11") { $packages += "tomli" }
 Step "Installing $($packages -join ', ')"
 & python -m pip install --user --quiet @packages
 if ($LASTEXITCODE -ne 0) { Fail "Could not install $($packages -join ', '). Run: python -m pip install $($packages -join ' ')" }
-if (Get-Command claude -ErrorAction SilentlyContinue) { Step "Claude Code found: Work Done summaries will use it" }
-elseif (Get-Command codex -ErrorAction SilentlyContinue) { Step "Codex found: Work Done summaries will use it" }
-else { Step "No Claude Code or Codex CLI: Work Done will list commit messages (optional)" }
+$agents = @("claude", "codex", "gemini", "copilot", "cursor-agent", "opencode") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
+if ($agents) { Step "Coding agent CLIs found: $($agents -join ', ') (Work Done summaries; [summary] agent picks one)" }
+else { Step "No coding agent CLI found: Work Done will list commit messages (optional)" }
 
 Write-Host "Preparing $Root"
 $local = Join-Path $Root ".local"
@@ -72,6 +72,6 @@ Done. Next steps (details in README.md, "Configuration"):
   2. Create projects\NAME.toml: install.ps1 -Project NAME, then set repo, project key and the rest.
   3. Create .local\jira.json with your Jira email and API token.
   4. Optional, Google Chat: save the OAuth client as .local\google.json and run: task-report authorize
-  4b. Optional, plain-language summaries: install and sign in to Claude Code (claude) or Codex (codex)
+  4b. Optional, plain-language summaries: install and sign in to a coding agent CLI (claude, codex, gemini, copilot, cursor-agent, opencode)
   5. Check the setup offline: python tests\workflow.py
 "@

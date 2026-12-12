@@ -438,6 +438,64 @@ def detect_project():
     return matches[0] if len(matches) == 1 else None
 
 
+def summary_plan(setting, agent=None, model=None, timeout=None):
+    """Resolve the [summary] settings and prepare's overrides into
+    (agents to try, models per agent, seconds per attempt), or None when summaries are off.
+
+    `agent` is the main agent: auto (the default) tries every installed preset in order;
+    `fallback` lists agents tried after it fails. `model` applies to the main agent and
+    `<agent>_model` to any agent. --agent on the command line uses only that agent."""
+    choices = set(summary.AGENTS) | {"auto"}
+    if agent is None:
+        if setting.get("enabled", True) is False:
+            return None
+        agent = setting.get("agent")
+        fallback = setting.get("fallback", [])
+        if agent is None and "agents" in setting:  # the earlier list form: first, then the rest
+            legacy = setting["agents"]
+            if not isinstance(legacy, list) or not legacy or any(a not in choices for a in legacy):
+                raise ValueError("[summary] agents must list agents from: auto, " + ", ".join(summary.AGENTS) + ".")
+            agent, fallback = legacy[0], legacy[1:]
+        agent = agent or "auto"
+        if not isinstance(fallback, list) or any(a not in choices for a in fallback):
+            raise ValueError("[summary] fallback must list agents from: auto, " + ", ".join(summary.AGENTS) + ".")
+        model = model or setting.get("model")
+    else:
+        fallback = []
+    if agent == "none":
+        return None
+    if agent not in choices:
+        raise ValueError(f"Unknown summary agent {agent!r}; use auto, none or one of: " + ", ".join(summary.AGENTS) + ".")
+    agents = [agent] + [a for a in fallback if a != agent]
+    models = {}
+    for name in summary.AGENTS:
+        value = setting.get(name + "_model")
+        if value is not None:
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"[summary] {name}_model must be a model name.")
+            models[name] = value
+    if model:
+        if not isinstance(model, str):
+            raise ValueError("[summary] model must be a model name.")
+        if agent == "auto":
+            raise ValueError("A summary model needs a specific agent: set [summary] agent, or pass --agent.")
+        models[agent] = model
+    if timeout is None:
+        timeout = setting.get("timeout", summary.DEFAULT_TIMEOUT)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not summary.MIN_TIMEOUT <= timeout <= summary.MAX_TIMEOUT:
+        raise ValueError(
+            f"The summary timeout must be a whole number of seconds from {summary.MIN_TIMEOUT} to {summary.MAX_TIMEOUT}."
+        )
+    command = setting.get("command")
+    if command is not None and (
+        not isinstance(command, list) or not command or not all(isinstance(x, str) and x for x in command)
+    ):
+        raise ValueError('[summary] command must be a list such as ["my-agent", "--quiet"].')
+    if "command" in agents and not command:
+        raise ValueError('The command agent needs [summary] command, such as ["my-agent", "--quiet"].')
+    return agents, models, timeout
+
+
 def load_config(name):
     """defaults.toml merged with projects/NAME.toml (nested settings merged one level deep).
 
@@ -467,12 +525,10 @@ def load_config(name):
     lines = c.get("summary", {}).get("max_lines", summary.DEFAULT_MAX_LINES)
     if isinstance(lines, bool) or not isinstance(lines, int) or not 1 <= lines <= 50:
         raise ValueError(f"{path.name} or defaults: [summary] max_lines must be a whole number from 1 to 50.")
-    agents = c.get("summary", {}).get("agents", list(summary.DEFAULT_AGENTS))
-    if not isinstance(agents, list) or not agents or any(a not in summary.RUNNERS for a in agents):
-        raise ValueError(
-            f"{path.name} or defaults: [summary] agents must list one or more of "
-            + ", ".join(summary.RUNNERS) + '; for example agents = ["claude", "codex"].'
-        )
+    try:
+        summary_plan(c.get("summary", {}))
+    except ValueError as e:
+        raise ValueError(f"{path.name} or defaults: {e}") from None
     try:
         workday_numbers(c["workdays"])
     except ValueError as e:
@@ -608,27 +664,41 @@ class App:
         raise ValueError(f"Base branch {branch} exists neither on {remote} nor locally. Check base_branch.")
 
     def summarize(self, rows, args):
-        """Give each row the Work Done lines to write: a plain-language summary by the local
-        coding agent (Claude Code, else Codex) when one is installed, otherwise one line per
-        commit message."""
+        """Give each row the Work Done lines to write: a plain-language summary by a local
+        coding agent CLI when one is set up, otherwise one line per commit message."""
         setting = self.c.get("summary", {})
-        if getattr(args, "no_summary", False) or setting.get("enabled", True) is False:
+        if getattr(args, "no_summary", False):
             return
+        plan = summary_plan(
+            setting, getattr(args, "agent", None), getattr(args, "model", None), getattr(args, "agent_timeout", None)
+        )
+        if plan is None:
+            return
+        agents, models, timeout = plan
         max_lines = setting.get("max_lines", summary.DEFAULT_MAX_LINES)
-        agents = setting.get("agents", list(summary.DEFAULT_AGENTS))
-        models = {a: setting[a + "_model"] for a in summary.RUNNERS if setting.get(a + "_model")}
+        failed = set()  # an agent that failed once isn't asked again in this run
         for row in rows:
             if not row["commits"]:
                 continue
             messages = [c["summary"] for c in row["commits"]]
             while True:
                 try:
-                    lines = summary.summarize(row["title"], messages, max_lines, agents, models)
+                    lines = summary.summarize(
+                        row["title"], messages, max_lines=max_lines, agents=agents, models=models,
+                        timeout=timeout, command=setting.get("command"), failed=failed,
+                        notify=lambda agent, key=row["key"]: print(
+                            f"{key}: writing the summary with {agent} (up to {timeout}s; Ctrl+C skips)...",
+                            flush=True,
+                        ),
+                    )
                 except summary.NotConfigured:
                     return  # no coding agent installed: keep the commit messages, quietly
                 except RuntimeError as e:
-                    print(f"{row['key']}: no summary ({e}); using the commit messages.")
-                    break
+                    print(f"{row['key']}: no summary ({e}); using the commit messages for every task.")
+                    return
+                except KeyboardInterrupt:
+                    print("\nSummary skipped; using the commit messages for the remaining tasks.")
+                    return
                 print(f"\n{row['key']} summary for Work Done:\n" + "\n".join("  • " + line for line in lines))
                 if getattr(args, "yes", False):
                     row["lines"] = lines
@@ -682,6 +752,12 @@ class App:
                 return self.schedule(r)
         if args.max_commits is not None and args.max_commits < 1:
             raise ValueError("--max-commits must be positive")
+        if getattr(args, "model", None) and not getattr(args, "agent", None) and (
+            self.c.get("summary", {}).get("agent", "auto") == "auto"
+        ):
+            raise ValueError("--model needs --agent, or a specific [summary] agent in the settings.")
+        summary_plan(self.c.get("summary", {}), getattr(args, "agent", None),
+                     getattr(args, "model", None), getattr(args, "agent_timeout", None))
         delay = delay_minutes(
             args.delay if getattr(args, "delay", None) is not None
             else self.c.get("delay_minutes", 30)
@@ -1248,6 +1324,19 @@ def main():
         "--yes",
         action="store_true",
         help="Accept the Work Done summary without asking",
+    )
+    prepare.add_argument(
+        "--agent",
+        choices=("auto",) + summary.AGENTS + ("none",),
+        help="Agent that writes the Work Done summary this time, without fallback "
+        "(default: [summary] agent in the settings, else auto)",
+    )
+    prepare.add_argument("--model", help="Model for that agent (default: the agent's own)")
+    prepare.add_argument(
+        "--agent-timeout",
+        type=int,
+        metavar="SECONDS",
+        help=f"Seconds to wait for each summary (default: [summary] timeout, else {summary.DEFAULT_TIMEOUT})",
     )
     undo = sub.add_parser("undo", help="Reverse the most recent report (or REPORT_ID)")
     undo.add_argument("id", nargs="?")

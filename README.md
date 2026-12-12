@@ -5,11 +5,11 @@ Turn the commits you push into progress reports in your issue tracker and your t
 `worklog-relay` is a small command-line tool with two commands:
 
 - **`task-create`** creates an issue from a template with your team's fields (type, category, sprint, reporter, assignee) and a local Git branch for it.
-- **`task-report`** finds the new pushed commits on your open issues and asks how far along each one is. It adds the day's work to each issue's **Work Done** section, as the commit messages or as a short plain-language summary written by the Claude Code or Codex CLI on your machine, then posts one summary message to a Google Chat space after a delay you choose. A report at 100% moves the issue to Done once the message has been sent.
+- **`task-report`** finds the new pushed commits on your open issues and asks how far along each one is. It adds the day's work to each issue's **Work Done** section, as the commit messages or as a short plain-language summary written by a coding agent CLI on your machine (Claude Code, Codex, Gemini, Copilot, Cursor, OpenCode or your own), then posts one summary message to a Google Chat space after a delay you choose. A report at 100% moves the issue to Done once the message has been sent.
 
 It works well when an AI agent or a strict commit convention writes your commits, because every commit already says which issue it belongs to.
 
-> **Supported today:** Jira Cloud (issues), Bitbucket Cloud (commit links), Google Chat (messages, optional), Claude Code or Codex CLI (Work Done summaries, optional).
+> **Supported today:** Jira Cloud (issues), Bitbucket Cloud (commit links), Google Chat (messages, optional), Claude Code, Codex, Gemini, Copilot, Cursor or OpenCode CLI (Work Done summaries, optional).
 > **Planned:** other trackers such as ClickUp, plus GitHub and GitLab commit links. See [Roadmap](#roadmap).
 
 The tool never stages, commits, pushes, switches branches or starts a time tracker. It only reads your Git history and writes to the tracker and chat you configure.
@@ -46,7 +46,7 @@ task-create ──► Jira issue (from template) + local branch  feature/PROJ-12
                          │  git push
 task-report prepare ──► finds new pushed commits per open, assigned issue
                          │  asks: "PROJ-123 progress 0–100?"
-                         ├─► optional: Claude Code or Codex summarizes; you approve
+                         ├─► optional: a coding agent CLI summarizes; you approve
                          ├─► Jira: appends the lines under Work Done, dated
                          └─► queues a Chat message, sent after delay_minutes
                                         │
@@ -65,7 +65,7 @@ Each issue has a **reporting boundary**, the last commit already reported. `prep
   - `tzdata` on native Windows, for time zones (`python -m pip install tzdata`).
 - **A Jira Cloud account** with an API token.
 - **Optional:** a Google Workspace account and a Google Cloud project, if you want Chat messages.
-- **Optional:** the [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI (`claude`) or the [Codex](https://developers.openai.com/codex/cli) CLI (`codex`), installed and signed in, if you want [plain-language summaries](#6-plain-language-summaries-optional) in Work Done.
+- **Optional:** a coding agent CLI, installed and signed in (Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, Cursor CLI or OpenCode), if you want [plain-language summaries](#6-plain-language-summaries-optional) in Work Done.
 
 Supported platforms: **Linux** (Debian, Ubuntu and others with systemd), **WSL** on Windows, and **native Windows**.
 
@@ -87,7 +87,7 @@ cd ~/tools/worklog-relay
 2. Creates `.local/` with mode 700, for credentials and state.
 3. Creates `defaults.toml`, and `projects/NAME.toml` when you pass `--project NAME`, from the example files.
 4. Links `task-report` and `task-create` into `~/.local/bin`, or into the folder given with `--bin DIR`, and tells you if that folder isn't on your `PATH`.
-5. Tells you whether `claude` or `codex` was found for [plain-language summaries](#6-plain-language-summaries-optional).
+5. Tells you which coding agent CLI it found for [plain-language summaries](#6-plain-language-summaries-optional).
 
 ### Windows (PowerShell)
 
@@ -227,17 +227,43 @@ Add pytest fixtures for kafka consumer mocks   →    • Expanded automated tes
 Fix flaky test_reconnect timeout in ws handler      • Fixed an unreliable reconnection test
 ```
 
-The summary is written by the coding agent already on your machine, with the account it is signed in with: no API key and no extra billing beyond your existing plan.
+The summary is written by a coding agent CLI already on your machine, with the account it is signed in with: no API key and no extra billing beyond your existing plan.
 
-1. Have [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`) or [Codex](https://developers.openai.com/codex/cli) (`codex`) installed, on your `PATH` and signed in. Check with `claude -p "hi"` or `codex exec "hi"`.
-2. That's it. The tool runs `claude -p` in headless mode, with no tools, no MCP servers and no saved session, in an empty temporary folder. If Claude Code is missing or fails, it runs `codex exec` in a read-only sandbox instead.
-3. The `[summary]` settings default to `enabled = true`, `agents = ["claude", "codex"]` (the order they are tried) and `max_lines = 10`. `claude_model` and `codex_model` optionally pick a model; by default each CLI uses its own. `max_lines` is a ceiling, from 1 to 50: fewer lines are written when there is less to say, and only the first `max_lines` are kept if there are more.
+| `agent` | CLI | Runs |
+|---|---|---|
+| `claude` | [Claude Code](https://docs.claude.com/en/docs/claude-code) | `claude -p` with JSON-schema output, no tools, no MCP servers, no saved session |
+| `codex` | [Codex](https://developers.openai.com/codex/cli) | `codex exec` in a read-only sandbox with an output schema |
+| `gemini` | [Gemini CLI](https://www.geminicli.com/docs/cli/headless) | `gemini -p … --output-format json` |
+| `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot) | `copilot -p … --silent`, without custom instructions or built-in MCP servers |
+| `cursor` | [Cursor CLI](https://cursor.com/docs/cli/headless) | `cursor-agent -p --output-format json` |
+| `opencode` | [OpenCode](https://opencode.ai) | `opencode run` |
+| `command` | anything else | your `command`, with the prompt on stdin; it prints `{"lines": [...]}` or one line per bullet |
+| `auto` (default) | | the first installed of `claude`, `codex`, `gemini`, `copilot`, `cursor`, `opencode`, then the next if it fails |
+
+1. Install one of them, put it on your `PATH` and sign in (check with, for example, `claude -p "hi"`).
+2. That's it with the default `agent = "auto"`. To pick one, set it under `[summary]` in `defaults.toml` or a project file:
+
+   ```toml
+   [summary]
+   agent = "codex"            # who writes the summary
+   fallback = ["claude"]      # tried in order if it fails; default none
+   model = "<model name>"     # model for that agent; default is the agent's own
+   gemini_model = "…"         # per-agent models: claude_model, codex_model, gemini_model, …
+   timeout = 90               # seconds per summary, 10-600
+   max_lines = 10             # a ceiling, 1-50
+   # command = ["my-agent", "--quiet"]   # for agent = "command"
+   ```
+
+3. Override for one run: `--agent NAME` (only that agent, no fallback; `--agent none` skips the summary), `--model NAME` and `--agent-timeout SECONDS`.
+
+`max_lines` is a ceiling: fewer lines are written when there is less to say, and only the first `max_lines` are kept if there are more. Every agent runs in an empty temporary folder, so it has nothing to read.
 
 How it behaves:
 
-- `prepare` shows each summary and asks: **Y**es (use it), **r**egenerate, or **c**ommit messages instead. `--yes` accepts without asking, and `--no-summary` skips the summary for one report. `enabled = false` turns it off.
-- When neither CLI is installed, the commit messages are used, silently. When every installed one fails (not signed in, usage limit, network, a five-minute timeout), `prepare` says so and uses the commit messages, so a report is never blocked.
-- Only the task title and the one-line commit messages are sent to the agent's provider (Anthropic or OpenAI), never code or diffs. Check that your employer allows this.
+- `prepare` prints which agent is writing, then shows each summary and asks: **Y**es (use it), **r**egenerate, or **c**ommit messages instead. `--yes` accepts without asking, and `--no-summary` skips the summary for one report. `enabled = false` turns it off.
+- With `auto` and nothing installed, the commit messages are used, silently. An agent you picked that isn't installed is reported.
+- A slow or broken agent never holds a report up for long. Each attempt is stopped after `timeout` seconds, together with anything the agent started. Claude Code is limited to one retry, so an ended subscription or a usage limit fails in seconds instead of retrying for minutes. An agent that failed is not asked again in the same run, and when every agent failed, the remaining tasks use their commit messages straight away. **Ctrl+C** while it waits skips the summaries for that run.
+- Only the task title and the one-line commit messages are sent to the agent's provider, never code or diffs. Check that your employer allows this.
 - The Chat message still lists every commit URL, and the hidden issue property still records the commits, so nothing is reported twice and `undo` removes exactly the summary lines.
 
 ## Commit message convention
@@ -311,7 +337,8 @@ task-report prepare --progress PROJ-123=100 --progress PROJ-140=40
 task-report prepare --delay 5                           # send in 5 minutes instead of delay_minutes
 task-report prepare --date 01-12-2026                   # date the report other than the previous workday
 task-report prepare --max-commits 20                    # report only the oldest 20 commits per issue
-task-report prepare --yes                               # accept Claude's summaries without asking
+task-report prepare --yes                               # accept the Work Done summaries without asking
+task-report prepare --agent claude --model sonnet      # pick the summary agent and model this time
 task-report prepare --no-summary                        # one Work Done line per commit message this time
 ```
 
@@ -345,7 +372,7 @@ The next report starts **after** `abc1234`. Use `bind` without `--from` for a re
 
 | Command | Meaning |
 |---|---|
-| `prepare [--progress KEY=P ...] [--date DD-MM-YYYY] [--delay MIN] [--max-commits N] [--yes] [--no-summary]` | Build a report, write Jira, and queue or perform delivery. |
+| `prepare [--progress KEY=P ...] [--date DD-MM-YYYY] [--delay MIN] [--max-commits N] [--yes] [--no-summary] [--agent NAME] [--model NAME] [--agent-timeout SECONDS]` | Build a report, write Jira, and queue or perform delivery. |
 | `list` | Show reports: `ID  status  send-time  space`. Outside a project repository it lists every project. `OVERDUE` marks a report that should have been sent, with its last error. |
 | `preview ID` | Print the message text of a report. |
 | `cancel ID` | Stop an unsent report (`writing`, `queued` or `sending`). Jira bullets and boundaries stay as they are. |
@@ -438,8 +465,9 @@ One install serves any number of repositories. Add a `projects/NAME.toml` for ea
 
 | Message or symptom | Fix |
 |---|---|
-| No summary is offered | Neither `claude` nor `codex` is on the `PATH` of the shell running `prepare`, or `[summary] enabled` is `false`. |
-| `no summary (…)`, then commit messages are used | Every installed agent failed; the message names each one's error: not signed in (run `claude` or `codex login` once), a usage limit, the network, or an unknown `claude_model` / `codex_model`. The report goes ahead with the commit messages. |
+| No summary is offered | With `agent = "auto"`, no supported agent CLI is on the `PATH` of the shell running `prepare`; or `[summary] enabled` is `false`. |
+| `no summary (…)`, then commit messages are used | Every agent tried failed; the message names each one's error: not signed in, an ended subscription or usage limit, not installed, `no answer within N seconds`, or an unknown model. The report goes ahead with the commit messages. Pick another agent with `--agent`, or raise `timeout`. |
+| `prepare` waits long at `writing the summary with …` | It stops after `[summary] timeout` seconds (90 by default). Press **Ctrl+C** to skip the summaries at once, or lower `timeout`. |
 | `Unknown project` or no project detected | Run from inside the repository, or pass `--project NAME` after the subcommand. Check that `repo` is the repository's top-level path. |
 | `reconcile malformed commit <sha>` | A commit on your branch, not on the remote base branch and not naming another issue, doesn't follow the convention. Reword it, or `bind --from` past it. If it's a colleague's commit that came from the base branch, run `git fetch` so the remote base branch includes it. |
 | `push commit <sha> before reporting` | Push the branch to `remote`. |
@@ -461,7 +489,7 @@ One install serves any number of repositories. Add a `projects/NAME.toml` for ea
 - `.gitignore` excludes `.local/`, `defaults.toml` and `projects/*.toml`. Never commit them.
 - The only Google scope requested is `chat.messages.create`. The tool can post messages as you, but can't read them.
 - The Google sign-in uses the desktop loopback flow with PKCE and a random state value.
-- With summaries on, each task's title and one-line commit messages are sent to the Claude Code or Codex CLI, and so to Anthropic or OpenAI; code and diffs never are. The agent runs without tools in an empty temporary folder (Codex in a read-only sandbox). Its sign-in is kept by the CLI itself, not in this folder.
+- With summaries on, each task's title and one-line commit messages are sent to the agent CLI you chose, and so to its provider; code and diffs never are. The agent runs in an empty temporary folder, without tools where the CLI allows it (Codex in a read-only sandbox). Its sign-in is kept by the CLI itself, not in this folder.
 - One global lock file prevents two runs, such as a scheduled `deliver` and your `prepare`, from changing state at the same time. The lock is released while `prepare` waits for your input.
 
 ## Development
@@ -476,7 +504,7 @@ The tests run offline. They use fake Jira and Chat services, real temporary Git 
 |---|---|
 | `lib/tasks.py` | Commands, state, Git and the Work Done document editing. |
 | `lib/integrations.py` | Jira REST client, Google OAuth and Chat delivery. |
-| `lib/summary.py` | Optional Work Done summaries via the local Claude Code or Codex CLI. |
+| `lib/summary.py` | Optional Work Done summaries via a local coding agent CLI. |
 | `lib/scheduler.py` | One-time wake-ups for WSL, Windows and systemd. |
 | `task-report`, `task-create`, `*.cmd` | Thin launchers for POSIX shells and Windows. |
 | `install.sh`, `install.ps1` | Setup scripts for Linux/WSL and Windows. |

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -342,10 +343,10 @@ class Workflow(unittest.TestCase):
         """Prepare a 40% report with the summary agent returning `outcomes` in turn."""
         calls = []
 
-        def fake(title, messages, max_lines, agents, models):
-            calls.append((title, messages, max_lines, agents, models))
+        def fake(title, messages, **kw):
+            calls.append(dict(kw, title=title, messages=messages))
             outcome = outcomes[len(calls) - 1]
-            if isinstance(outcome, Exception):
+            if isinstance(outcome, BaseException):
                 raise outcome
             return outcome
 
@@ -359,7 +360,10 @@ class Workflow(unittest.TestCase):
         self.push()
         self.push()
         calls, r = self.summarized(["Kept your notes safe during updates"])
-        self.assertEqual(calls, [("Test", ["Preserve human notes"] * 2, 10, ["claude", "codex"], {})])
+        (call,) = calls
+        self.assertEqual((call["title"], call["messages"]), ("Test", ["Preserve human notes"] * 2))
+        self.assertEqual((call["max_lines"], call["agents"], call["models"], call["timeout"]),
+                         (10, ["auto"], {}, tasks.summary.DEFAULT_TIMEOUT))
         self.assertEqual(self.bullets(), ["Kept your notes safe during updates"])
         self.assertEqual(len(self.recorded()), 2)
         self.assertIn("commits:\n- ", r["text"])  # Chat still lists the commit URLs
@@ -371,6 +375,7 @@ class Workflow(unittest.TestCase):
         self.push()
         calls, r = self.summarized(["First try"], ["Second try"], answers=("r", "c"))
         self.assertEqual(len(calls), 2)
+        self.assertIs(calls[0]["failed"], calls[1]["failed"])  # one failure memory per run
         self.assertEqual(self.bullets(), ["Preserve human notes"])  # declined: commit messages
 
     def test_summary_falls_back_to_commit_messages(self):
@@ -382,9 +387,13 @@ class Workflow(unittest.TestCase):
         self.push()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.summarized(RuntimeError("claude: not logged in"), answers=())
-        self.assertIn("no summary (claude: not logged in)", out.getvalue())
+            self.summarized(RuntimeError("claude: Credit balance is too low"), answers=())
+        self.assertIn("no summary (claude: Credit balance is too low)", out.getvalue())
         self.assertEqual(self.bullets(), ["Preserve human notes"] * 2)
+        self.push()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.summarized(KeyboardInterrupt(), answers=())  # Ctrl+C while waiting: skip it
+        self.assertEqual(self.bullets(), ["Preserve human notes"] * 3)
 
     def test_summary_options(self):
         self.create()
@@ -392,32 +401,59 @@ class Workflow(unittest.TestCase):
         calls, _ = self.summarized(answers=(), no_summary=True)
         self.assertEqual(calls, [])
         self.push()
-        self.app.c["summary"] = {"agents": ["codex"], "codex_model": "m1"}
+        self.app.c["summary"] = {"agent": "gemini", "fallback": ["codex"], "model": "m1",
+                                 "codex_model": "m2", "timeout": 30}
         calls, _ = self.summarized(["Done"], answers=(), yes=True)  # accepted without asking
-        self.assertEqual(calls[0][3:], (["codex"], {"codex": "m1"}))
+        self.assertEqual((calls[0]["agents"], calls[0]["models"], calls[0]["timeout"]),
+                         (["gemini", "codex"], {"gemini": "m1", "codex": "m2"}, 30))
         self.assertEqual(self.bullets(), ["Preserve human notes", "Done"])
+        # --agent, --model and --agent-timeout override the settings, without fallback.
+        self.push()
+        calls, _ = self.summarized(["Over"], agent="copilot", model="m3", agent_timeout=15)
+        self.assertEqual((calls[0]["agents"], calls[0]["models"]["copilot"], calls[0]["timeout"]),
+                         (["copilot"], "m3", 15))
+        self.push()
+        calls, _ = self.summarized(answers=(), agent="none")
+        self.assertEqual(calls, [])
         self.app.c["summary"] = {"enabled": False}
         self.push()
         calls, _ = self.summarized(answers=())
         self.assertEqual(calls, [])
+        self.push()
+        calls, _ = self.summarized(["On"], agent="claude")  # --agent turns it on for one run
+        self.assertEqual(calls[0]["agents"], ["claude"])
+        self.app.c["summary"] = {"agents": ["codex", "claude"]}  # the earlier list form
+        self.push()
+        calls, _ = self.summarized(["Old"])
+        self.assertEqual(calls[0]["agents"], ["codex", "claude"])
+        self.app.c["summary"] = {}
+        with self.assertRaisesRegex(ValueError, "--model needs --agent"):
+            self.summarized(model="m1")
+        with self.assertRaisesRegex(ValueError, "timeout"):
+            self.summarized(agent="claude", agent_timeout=5)
 
     def test_summary_settings(self):
         self.create()
         self.push()
         self.app.c["summary"] = {"max_lines": 3}
         calls, _ = self.summarized(["One", "Two"])  # fewer than the maximum is fine
-        self.assertEqual(calls[0][2], 3)
+        self.assertEqual(calls[0]["max_lines"], 3)
         self.assertEqual(self.bullets(), ["One", "Two"])
         self.assertIn("at most 3 lines", tasks.summary.SYSTEM.format(max_lines=3))
         bad = [{"max_lines": v} for v in (0, 51, "ten", True)]
-        bad += [{"agents": v} for v in ([], ["gemini"], "claude")]
+        bad += [{"agent": v} for v in ("gpt", 3)]
+        bad += [{"fallback": v} for v in ("codex", ["nope"])]
+        bad += [{"timeout": v} for v in (5, 601, "60")]
+        bad += [{"agent": "command"}, {"command": "my-agent"}, {"model": "m"}, {"claude_model": 1}]
         for setting in bad:
             project = tasks.read(tasks.ROOT / "projects/test.json")
             project["summary"] = setting
             tasks.write(tasks.ROOT / "projects/test.json", project)
-            with self.assertRaisesRegex(ValueError, "max_lines|agents"):
+            with self.assertRaises(ValueError, msg=setting):
                 tasks.load_config("test")
-
+        project["summary"] = {"agent": "command", "command": ["my-agent", "-q"], "timeout": 600}
+        tasks.write(tasks.ROOT / "projects/test.json", project)
+        tasks.load_config("test")
 
     def test_state(self):
         self.create()
@@ -902,26 +938,77 @@ class Agents(unittest.TestCase):
     def test_none_installed(self):
         with self.assertRaises(summary.NotConfigured):
             REAL_SUMMARIZE("Task", ["x"])
+        with self.assertRaisesRegex(RuntimeError, "claude: claude is not installed"):
+            REAL_SUMMARIZE("Task", ["x"], agents=["claude"])  # chosen explicitly: say so
 
     def test_claude_first(self):
         self.claude_ok(["- Added tests", "  ", "Fixed   a bug", "Extra"])
         self.codex_ok(["unused"])
-        lines = REAL_SUMMARIZE("Task", ["x"], max_lines=2, models={"claude": "opus"})
+        notified = []
+        lines = REAL_SUMMARIZE("Task", ["x"], max_lines=2, models={"claude": "opus"}, notify=notified.append)
         self.assertEqual(lines, ["Added tests", "Fixed a bug"])  # cleaned and capped
+        self.assertEqual(notified, ["claude"])
         (argv,) = self.calls()
         self.assertEqual(Path(argv[0]).name, "claude")
         self.assertIn("-p", argv)
         self.assertEqual(argv[argv.index("--tools") + 1], "")
         self.assertEqual(argv[argv.index("--model") + 1], "opus")
 
+    def test_claude_retries_capped(self):
+        self.agent("claude", "sys.stdin.read()\nprint(json.dumps({'subtype': 'success', 'is_error': False, "
+                   "'result': os.environ.get('CLAUDE_CODE_MAX_RETRIES', '') and '{\"lines\": [\"capped\"]}'}))\n")
+        self.assertEqual(REAL_SUMMARIZE("Task", ["x"], agents=["claude"]), ["capped"])
+
     def test_claude_error_falls_back_to_codex(self):
         self.agent("claude", "print(json.dumps({'subtype': 'success', 'is_error': True, 'result': 'Not logged in'}))\n")
         self.codex_ok(["Added tests"])
-        self.assertEqual(REAL_SUMMARIZE("Task", ["x"]), ["Added tests"])
+        failed = set()
+        self.assertEqual(REAL_SUMMARIZE("Task", ["x"], failed=failed), ["Added tests"])
         self.assertEqual([Path(a[0]).name for a in self.calls()], ["claude", "codex"])
         argv = self.calls()[1]
         self.assertEqual(argv[1], "exec")
         self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
+        # The failed agent isn't asked again in the same run.
+        self.assertEqual(failed, {"claude"})
+        REAL_SUMMARIZE("Task", ["x"], failed=failed)
+        self.assertEqual([Path(a[0]).name for a in self.calls()], ["claude", "codex", "codex"])
+
+    def test_timeout_kills_the_agent(self):
+        marker = self.dir / "child-alive"
+        # The agent starts a helper that outlives it unless the whole group is killed.
+        child = f"import time; time.sleep(3); open({str(marker)!r}, 'w')"
+        self.agent("claude", f"import subprocess, time\nsubprocess.Popen([sys.executable, '-c', {child!r}])\ntime.sleep(60)\n")
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "claude: no answer within 1 seconds"):
+            REAL_SUMMARIZE("Task", ["x"], agents=["claude"], timeout=1)
+        self.assertLess(time.monotonic() - started, 10)
+        time.sleep(3.5)
+        self.assertFalse(marker.exists())
+
+    def test_other_presets(self):
+        answer = "'Here you go:\\n```json\\n{\"lines\": [\"Did it\"]}\\n```'"
+        self.agent("gemini", f"print(json.dumps({{'response': {answer}, 'stats': {{}}}}))\n")
+        self.agent("copilot", f"print({answer})\n")
+        self.agent("cursor-agent", f"print(json.dumps({{'type': 'result', 'is_error': False, 'result': {answer}}}))\n")
+        self.agent("opencode", f"print({answer})\n")
+        for agent in ("gemini", "copilot", "cursor", "opencode"):
+            self.assertEqual(REAL_SUMMARIZE("Task", ["x"], agents=[agent], models={agent: "m"}), ["Did it"], agent)
+        argvs = self.calls()
+        self.assertEqual([argvs[0][1], argvs[0][3], argvs[0][4]], ["-p", "--output-format", "json"])
+        self.assertIn("--silent", argvs[1])
+        self.assertEqual(argvs[2][1:4], ["-p", "--output-format", "json"])
+        self.assertEqual(argvs[3][1], "run")
+        self.assertTrue(all("m" in argv for argv in argvs))  # the model is passed to each
+        self.assertEqual(Path(argvs[0][0]).name, "gemini")
+        # auto picks the first installed preset.
+        self.assertEqual(REAL_SUMMARIZE("Task", ["x"]), ["Did it"])
+        self.assertEqual(Path(self.calls()[-1][0]).name, "gemini")
+
+    def test_command(self):
+        self.agent("my-agent", "sys.stdin.read()\nprint('- Shipped the page')\nprint('- Fixed links')\n")
+        lines = REAL_SUMMARIZE("Task", ["x"], agents=["command"], command=["my-agent", "--quiet"])
+        self.assertEqual(lines, ["Shipped the page", "Fixed links"])
+        self.assertEqual(self.calls()[0][1:], ["--quiet"])
 
     def test_all_fail(self):
         self.agent("claude", "sys.exit(1)\n")
@@ -929,7 +1016,7 @@ class Agents(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "claude: no output; codex: auth required"):
             REAL_SUMMARIZE("Task", ["x"])
         with self.assertRaisesRegex(ValueError, "Unknown summary agent"):
-            REAL_SUMMARIZE("Task", ["x"], agents=["gemini"])
+            REAL_SUMMARIZE("Task", ["x"], agents=["gemini2"])
 
 
 class Scheduler(unittest.TestCase):

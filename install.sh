@@ -41,12 +41,14 @@ if ! python3 -c 'import tomllib' 2>/dev/null && ! python3 -c 'import tomli' 2>/d
     || { echo "Could not install tomli. Install it yourself, e.g. 'python3 -m pip install tomli' or 'sudo apt install python3-tomli', then rerun." >&2; exit 1; }
 fi
 
-if command -v claude >/dev/null; then
-  step "Claude Code found: Work Done summaries will use it"
-elif command -v codex >/dev/null; then
-  step "Codex found: Work Done summaries will use it"
+found=""
+for agent in claude codex gemini copilot cursor-agent opencode; do
+  command -v "$agent" >/dev/null && found="$found $agent"
+done
+if [ -n "$found" ]; then
+  step "Coding agent CLIs found:$found (Work Done summaries; [summary] agent picks one)"
 else
-  step "No Claude Code or Codex CLI: Work Done will list commit messages (optional)"
+  step "No coding agent CLI found: Work Done will list commit messages (optional)"
 fi
 
 echo "Preparing $ROOT"
@@ -92,6 +94,6 @@ Done. Next steps (details in README.md, "Configuration"):
   2. Create projects/NAME.toml: ./install.sh --project NAME, then set repo, project key and the rest.
   3. Create .local/jira.json with your Jira email and API token, then: chmod 600 .local/*.json
   4. Optional, Google Chat: save the OAuth client as .local/google.json and run: task-report authorize
-  4b. Optional, plain-language summaries: install and sign in to Claude Code (claude) or Codex (codex)
+  4b. Optional, plain-language summaries: install and sign in to a coding agent CLI (claude, codex, gemini, copilot, cursor-agent, opencode)
   5. Check the setup offline: bash tests/workflow.sh
 EOF

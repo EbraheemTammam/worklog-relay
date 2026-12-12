@@ -21,16 +21,28 @@ scheduler = "auto"
 
 [summary]
 # Work Done gets a short plain-language summary instead of one line per commit
-# message, written by the coding agent CLI already on this machine with the account
-# it is signed in with (no API key, no separate billing): Claude Code (claude -p)
-# first, then Codex (codex exec) if Claude is missing or fails. With neither
-# installed, the commit messages are written as before. The task title and commit
-# messages are sent to that agent's provider.
+# message, written by a coding agent CLI already on this machine, with the account
+# it is signed in with (no API key, no separate billing). With no agent installed,
+# the commit messages are written as before. The task title and commit messages
+# are sent to that agent's provider. prepare --agent/--model/--agent-timeout
+# override these for one run.
 enabled = true
-agents = ["claude", "codex"]       # tried in this order
-# claude_model = "opus"            # optional; default is the CLI's own model
-# codex_model = "<model name>"     # optional; default is the CLI's own model
+# Which agent writes it:
+#   auto      the first installed of claude, codex, gemini, copilot, cursor, opencode
+#             (and the next one if it fails)
+#   claude    Claude Code          codex     OpenAI Codex CLI
+#   gemini    Gemini CLI           copilot   GitHub Copilot CLI
+#   cursor    Cursor CLI           opencode  OpenCode
+#   command   your own program, set below
+agent = "auto"
+fallback = []                      # agents to try, in order, if that one fails
+# model = "sonnet"                 # model for that agent; default is the agent's own
+# codex_model = "<model name>"     # per-agent models, also claude_model, gemini_model...
+timeout = 90                       # seconds to wait per summary (10-600)
 max_lines = 10                     # most lines per task (1-50); fewer when there is less to say
+# Used with agent = "command": gets the prompt on stdin and prints either
+# {"lines": [...]} or one line per bullet.
+# command = ["my-agent", "--quiet"]
 
 [reporter]                         # Reporter and Assignee of created tasks
 name = "Jane Doe"
